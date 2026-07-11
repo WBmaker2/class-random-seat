@@ -10,178 +10,28 @@ service cloud.firestore {
       return value is string && value.size() > 0;
     }
 
-    function isOptionalNonEmptyStringField(data, key) {
-      return !data.keys().hasAny([key]) || isNonEmptyString(data[key]);
+    function isValidTimerMinutes(data) {
+      return !data.keys().hasAny(["timerMinutes"])
+        || (data.timerMinutes is int && data.timerMinutes >= 1 && data.timerMinutes <= 99);
     }
 
-    function isLanguage(value) {
-      return value == "ko" || value == "en";
-    }
-
-    function isGender(value) {
-      return value == "male" || value == "female";
-    }
-
-    function isSeatAssignmentMode(value) {
-      return value == "random" || value == "mixed_pairs_preferred";
-    }
-
-    function isLayoutTemplate(value) {
-      return value is map
-        && value.keys().hasOnly(["rows", "pairsPerRow"])
-        && value.rows is int
-        && value.rows > 0
-        && value.pairsPerRow is int
-        && value.pairsPerRow > 0;
-    }
-
-    function isPreferences(value) {
-      return value is map
-        && value.keys().hasOnly([
-          "language",
-          "recentClassId",
-          "lastBackupAt",
-          "lastRestoreAt",
-          "timerMinutes",
-        ])
-        && value.keys().hasAll(["language"])
-        && isLanguage(value.language)
-        && isOptionalNonEmptyStringField(value, "recentClassId")
-        && isOptionalNonEmptyStringField(value, "lastBackupAt")
-        && isOptionalNonEmptyStringField(value, "lastRestoreAt")
-        && (!value.keys().hasAny(["timerMinutes"])
-          || (value.timerMinutes is int && value.timerMinutes >= 1 && value.timerMinutes <= 99));
-    }
-
-    function isBackupSeatAssignment(data) {
+    function isSerializedBackup(data) {
       return data is map
-        && data.keys().hasOnly(["seatId", "row", "pair", "side", "studentId", "studentName", "gender"])
-        && data.keys().hasAll(["seatId", "row", "pair", "side", "studentId", "studentName", "gender"])
-        && isNonEmptyString(data.seatId)
-        && data.row is int
-        && data.row >= 0
-        && data.pair is int
-        && data.pair >= 0
-        && (data.side == "left" || data.side == "right")
-        && (data.studentId == null || isNonEmptyString(data.studentId))
-        && (data.studentName == null || isNonEmptyString(data.studentName))
-        && (data.gender == null || isGender(data.gender));
-    }
-
-    function isBackupSeatList(data) {
-      return data is list
-        && (data.size() == 0 || isBackupSeatAssignment(data[0]))
-        && (data.size() < 2 || isBackupSeatAssignment(data[data.size() - 1]));
-    }
-
-    function isBackupClassroomRecord(data) {
-      return data is map
-        && data.keys().hasOnly([
-          "id",
-          "name",
-          "memo",
-          "layoutTemplate",
-          "lastViewedSeatPlanId",
-          "createdAt",
-          "updatedAt",
-        ])
-        && data.keys().hasAll(["id", "name", "memo", "layoutTemplate", "createdAt", "updatedAt"])
-        && isNonEmptyString(data.id)
-        && isNonEmptyString(data.name)
-        && data.memo is string
-        && isLayoutTemplate(data.layoutTemplate)
-        && isOptionalNonEmptyStringField(data, "lastViewedSeatPlanId")
-        && isNonEmptyString(data.createdAt)
-        && isNonEmptyString(data.updatedAt);
-    }
-
-    function isBackupClassroomList(data) {
-      return data is list
-        && (data.size() == 0 || isBackupClassroomRecord(data[0]))
-        && (data.size() < 2 || isBackupClassroomRecord(data[data.size() - 1]));
-    }
-
-    function isBackupStudentRecord(data) {
-      return data is map
-        && data.keys().hasOnly(["id", "name", "gender", "createdAt", "updatedAt"])
-        && data.keys().hasAll(["id", "name", "gender", "createdAt", "updatedAt"])
-        && isNonEmptyString(data.id)
-        && isNonEmptyString(data.name)
-        && isGender(data.gender)
-        && isNonEmptyString(data.createdAt)
-        && isNonEmptyString(data.updatedAt);
-    }
-
-    function isBackupStudentList(data) {
-      return data is list
-        && (data.size() == 0 || isBackupStudentRecord(data[0]))
-        && (data.size() < 2 || isBackupStudentRecord(data[data.size() - 1]));
-    }
-
-    function isBackupSeatPlanRecord(data) {
-      return data is map
-        && data.keys().hasOnly([
-          "id",
-          "title",
-          "assignmentMode",
-          "layoutTemplate",
-          "seats",
-          "createdAt",
-          "updatedAt",
-        ])
-        && data.keys().hasAll(["id", "title", "assignmentMode", "layoutTemplate", "seats", "createdAt", "updatedAt"])
-        && isNonEmptyString(data.id)
-        && isNonEmptyString(data.title)
-        && isSeatAssignmentMode(data.assignmentMode)
-        && isLayoutTemplate(data.layoutTemplate)
-        && isBackupSeatList(data.seats)
-        && isNonEmptyString(data.createdAt)
-        && isNonEmptyString(data.updatedAt);
-    }
-
-    function isBackupSeatPlanList(data) {
-      return data is list
-        && (data.size() == 0 || isBackupSeatPlanRecord(data[0]))
-        && (data.size() < 2 || isBackupSeatPlanRecord(data[data.size() - 1]));
-    }
-
-    function hasValidBackupListsForClass(appData, index) {
-      let classroom = appData.classes[index];
-      let classId = classroom.id;
-      return (!appData.studentsByClass.keys().hasAny([classId])
-          || isBackupStudentList(appData.studentsByClass[classId]))
-        && (!appData.seatPlansByClass.keys().hasAny([classId])
-          || isBackupSeatPlanList(appData.seatPlansByClass[classId]));
-    }
-
-    function isBackupAppData(data) {
-      return data is map
-        && data.keys().hasOnly(["version", "classes", "studentsByClass", "seatPlansByClass", "preferences"])
-        && data.keys().hasAll(["version", "classes", "studentsByClass", "seatPlansByClass", "preferences"])
-        && data.version is int
-        && (data.version == 1 || data.version == 2)
-        && isBackupClassroomList(data.classes)
-        && data.studentsByClass is map
-        && data.seatPlansByClass is map
-        && data.studentsByClass.keys().size() <= data.classes.size()
-        && data.seatPlansByClass.keys().size() <= data.classes.size()
-        && (data.classes.size() == 0 || hasValidBackupListsForClass(data, 0))
-        && (data.classes.size() < 2 || hasValidBackupListsForClass(data, data.classes.size() - 1))
-        && isPreferences(data.preferences);
-    }
-
-    function isBackupDocument(data) {
-      return data.keys().hasOnly(["schemaVersion", "savedAt", "appData"])
-        && data.keys().hasAll(["schemaVersion", "savedAt", "appData"])
+        && data.keys().hasOnly(["schemaVersion", "savedAt", "appDataVersion", "timerMinutes", "payload"])
+        && data.keys().hasAll(["schemaVersion", "savedAt", "appDataVersion", "payload"])
         && data.schemaVersion is int
-        && data.schemaVersion == 1
+        && data.schemaVersion == 2
         && isNonEmptyString(data.savedAt)
-        && isBackupAppData(data.appData);
+        && data.appDataVersion is int
+        && (data.appDataVersion == 1 || data.appDataVersion == 2)
+        && isValidTimerMinutes(data)
+        && data.payload is string
+        && data.payload.size() <= 900 * 1024;
     }
 
     match /users/{userId}/backups/primary {
       allow get: if isOwner(userId);
-      allow create, update: if isOwner(userId) && isBackupDocument(request.resource.data);
+      allow create, update: if isOwner(userId) && isSerializedBackup(request.resource.data);
       allow delete: if isOwner(userId);
     }
   }

@@ -6,25 +6,18 @@ import {
   assertSucceeds,
   initializeTestEnvironment,
 } from "@firebase/rules-unit-testing";
-import { doc, getDoc, setDoc } from "firebase/firestore";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { deleteDoc, doc, getDoc, setDoc } from "firebase/firestore";
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
 let testEnvironment: RulesTestEnvironment;
 
 function validBackup(overrides: Record<string, unknown> = {}) {
   return {
-    schemaVersion: 1,
+    schemaVersion: 2,
     savedAt: "2026-04-15T12:00:00.000Z",
-    appData: {
-      version: 2,
-      classes: [],
-      studentsByClass: {},
-      seatPlansByClass: {},
-      preferences: {
-        language: "ko",
-        timerMinutes: 5,
-      },
-    },
+    appDataVersion: 2,
+    timerMinutes: 5,
+    payload: '{"version":2}',
     ...overrides,
   };
 }
@@ -42,22 +35,41 @@ beforeAll(async () => {
   });
 });
 
-afterAll(async () => {
+beforeEach(async () => {
   await testEnvironment.clearFirestore();
+});
+
+afterAll(async () => {
   await testEnvironment.cleanup();
 });
 
 describe("cloud backup Firestore rules", () => {
-  it("allows an authenticated owner to write and read the primary backup", async () => {
+  it("allows the owner to create, get, update, and delete the primary backup", async () => {
     const reference = backupReference("owner");
 
     await assertSucceeds(setDoc(reference, validBackup()));
     await expect(assertSucceeds(getDoc(reference))).resolves.toMatchObject({ exists: expect.any(Function) });
+    await assertSucceeds(setDoc(reference, validBackup({ timerMinutes: 10 })));
+    await assertSucceeds(deleteDoc(reference));
   });
 
-  it("denies a different authenticated user", async () => {
+  it("denies unauthenticated access", async () => {
+    const reference = doc(
+      testEnvironment.unauthenticatedContext().firestore(),
+      "users",
+      "owner",
+      "backups",
+      "primary",
+    );
+
+    await assertFails(getDoc(reference));
+    await assertFails(setDoc(reference, validBackup()));
+    await assertFails(deleteDoc(reference));
+  });
+
+  it("denies a foreign user", async () => {
     await assertSucceeds(setDoc(backupReference("owner"), validBackup()));
-    const foreignReference = doc(
+    const reference = doc(
       testEnvironment.authenticatedContext("not-owner").firestore(),
       "users",
       "owner",
@@ -65,77 +77,9 @@ describe("cloud backup Firestore rules", () => {
       "primary",
     );
 
-    await assertFails(getDoc(foreignReference));
-    await assertFails(setDoc(foreignReference, validBackup()));
-  });
-
-  it("rejects malformed backup envelopes", async () => {
-    await assertFails(
-      setDoc(
-        backupReference("owner"),
-        validBackup({
-          appData: {
-            version: 2,
-            classes: [],
-            studentsByClass: {},
-            seatPlansByClass: {},
-            preferences: { language: "ko", timerMinutes: "5" },
-          },
-        }),
-      ),
-    );
-  });
-
-  it("rejects backups with unsupported app-data versions", async () => {
-    await assertFails(
-      setDoc(
-        backupReference("owner"),
-        validBackup({
-          appData: {
-            version: 3,
-            classes: [],
-            studentsByClass: {},
-            seatPlansByClass: {},
-            preferences: { language: "ko", timerMinutes: 5 },
-          },
-        }),
-      ),
-    );
-  });
-
-  it("rejects backups with unsupported envelope schema versions", async () => {
-    await assertFails(setDoc(backupReference("owner"), validBackup({ schemaVersion: 2 })));
-  });
-
-  it("accepts version 1 and version 2 backups without timerMinutes", async () => {
-    await assertSucceeds(
-      setDoc(
-        backupReference("legacy-owner"),
-        validBackup({
-          appData: {
-            version: 1,
-            classes: [],
-            studentsByClass: {},
-            seatPlansByClass: {},
-            preferences: { language: "en" },
-          },
-        }),
-      ),
-    );
-    await assertSucceeds(
-      setDoc(
-        backupReference("current-owner"),
-        validBackup({
-          appData: {
-            version: 2,
-            classes: [],
-            studentsByClass: {},
-            seatPlansByClass: {},
-            preferences: { language: "en" },
-          },
-        }),
-      ),
-    );
+    await assertFails(getDoc(reference));
+    await assertFails(setDoc(reference, validBackup()));
+    await assertFails(deleteDoc(reference));
   });
 
   it("denies every path outside the primary backup", async () => {
@@ -143,5 +87,29 @@ describe("cloud backup Firestore rules", () => {
 
     await assertFails(setDoc(doc(db, "users", "owner"), { displayName: "Owner" }));
     await assertFails(setDoc(doc(db, "users", "owner", "backups", "secondary"), validBackup()));
+  });
+
+  it.each([
+    ["unexpected metadata", validBackup({ extra: true })],
+    ["unsupported schema", validBackup({ schemaVersion: 3 })],
+    ["unsupported app-data version", validBackup({ appDataVersion: 3 })],
+    ["out-of-range timer", validBackup({ timerMinutes: 100 })],
+    ["oversized payload", validBackup({ payload: "x".repeat(900 * 1024 + 1) })],
+  ])("denies %s", async (_label, backup) => {
+    await assertFails(setDoc(backupReference("owner"), backup));
+  });
+
+  it("allows an owner to read a legacy schema v1 object seeded with rules disabled", async () => {
+    await testEnvironment.withSecurityRulesDisabled(async (context) => {
+      await setDoc(doc(context.firestore(), "users", "owner", "backups", "primary"), {
+        schemaVersion: 1,
+        savedAt: "2026-04-15T12:00:00.000Z",
+        appData: { version: 1, classes: [], studentsByClass: {}, seatPlansByClass: {}, preferences: { language: "ko" } },
+      });
+    });
+
+    await expect(assertSucceeds(getDoc(backupReference("owner")))).resolves.toMatchObject({
+      exists: expect.any(Function),
+    });
   });
 });

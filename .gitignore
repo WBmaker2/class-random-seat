@@ -10,3 +10,4 @@ pnpm-lock.yaml
 .vercel
 .worktrees
 .superpowers/
+test-results/

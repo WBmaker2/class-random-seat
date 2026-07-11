@@ -1,12 +1,13 @@
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 
 const firebaseTestState = vi.hoisted(() => ({
+  getDoc: vi.fn(),
   setDoc: vi.fn(),
 }));
 
 vi.mock("firebase/firestore", () => ({
   doc: vi.fn(() => ({})),
-  getDoc: vi.fn(),
+  getDoc: firebaseTestState.getDoc,
   setDoc: firebaseTestState.setDoc,
 }));
 
@@ -16,8 +17,9 @@ vi.mock("./firebase/client", () => ({
 
 import { createEmptyAppData, deriveInitialSelection, normalizeAppData } from "./app-data";
 import {
-  CLOUD_BACKUP_SCHEMA_VERSION,
-  normalizeCloudBackup,
+  MAX_CLOUD_BACKUP_BYTES,
+  assertCloudBackupPayloadSize,
+  downloadCloudBackup,
   uploadCloudBackup,
 } from "./firebase/data";
 import { ClassroomRecord, SeatPlanRecord, StudentRecord } from "./types";
@@ -241,181 +243,127 @@ describe("normalizeAppData", () => {
   });
 });
 
-describe("normalizeCloudBackup", () => {
-  it("fills missing class maps when a backup payload is partial", () => {
-    const backup = normalizeCloudBackup(
-      {
-        appData: {
-          version: 1,
-          classes: [createClassroom()],
-          preferences: {
-            language: "en",
-          },
-        },
-        updatedAt: "2026-01-02T00:00:00.000Z",
-      },
-      "ko",
-    );
+function createStrictAppData() {
+  const layoutTemplate = { rows: 2, pairsPerRow: 1 };
+  const students = [
+    createStudent({ id: "student-one", name: "One", gender: "female" }),
+    createStudent({ id: "student-two", name: "Two", gender: "male" }),
+    createStudent({ id: "student-three", name: "Three", gender: "female" }),
+  ];
+  const seats = [
+    { seatId: "r1-p1-left", row: 1, pair: 1, side: "left" as const, studentId: "student-one", studentName: "One", gender: "female" as const },
+    { seatId: "r1-p1-right", row: 1, pair: 1, side: "right" as const, studentId: "student-two", studentName: "Two", gender: "male" as const },
+    { seatId: "r2-p1-left", row: 2, pair: 1, side: "left" as const, studentId: "student-three", studentName: "Three", gender: "female" as const },
+    { seatId: "r2-p1-right", row: 2, pair: 1, side: "right" as const, studentId: null, studentName: null, gender: null },
+  ];
+  const plans = ["one", "two", "three"].map((id) =>
+    createSeatPlan({ id: `plan-${id}`, layoutTemplate, seats }),
+  );
 
-    expect(backup).toEqual({
-      schemaVersion: CLOUD_BACKUP_SCHEMA_VERSION,
-      savedAt: "2026-01-02T00:00:00.000Z",
-      appData: {
-        version: 2,
-        classes: [createClassroom()],
-        studentsByClass: {
-          "class-alpha": [],
-        },
-        seatPlansByClass: {
-          "class-alpha": [],
-        },
-        preferences: {
-          language: "en",
-          lastBackupAt: "2026-01-02T00:00:00.000Z",
-          recentClassId: "class-alpha",
-          timerMinutes: 5,
-        },
-      },
-    });
-  });
+  return {
+    version: 2,
+    classes: [
+      createClassroom({ id: "class-alpha", layoutTemplate, lastViewedSeatPlanId: "plan-one" }),
+      createClassroom({ id: "class-beta", name: "Beta" }),
+      createClassroom({ id: "class-gamma", name: "Gamma" }),
+    ],
+    studentsByClass: { "class-alpha": students, "class-beta": [], "class-gamma": [] },
+    seatPlansByClass: { "class-alpha": plans, "class-beta": [], "class-gamma": [] },
+    preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+  };
+}
 
-  it("drops stale restore references before the cloud backup is accepted", () => {
-    const backup = normalizeCloudBackup(
-      {
-        schemaVersion: CLOUD_BACKUP_SCHEMA_VERSION,
-        savedAt: "2026-01-03T00:00:00.000Z",
-        appData: {
-          version: 2,
-          classes: [
-            createClassroom({
-              id: "class-alpha",
-              lastViewedSeatPlanId: "missing-seatplan",
-            }),
-          ],
-          studentsByClass: {},
-          seatPlansByClass: {
-            "class-alpha": [createSeatPlan({ id: "seatplan-alpha" })],
-          },
-          preferences: {
-            language: "ko",
-            recentClassId: "missing-class",
-          },
-        },
-      },
-      "en",
-    );
+function cloneStrictAppData() {
+  return JSON.parse(JSON.stringify(createStrictAppData())) as {
+    classes: Array<Record<string, unknown>>;
+    studentsByClass: Record<string, Array<Record<string, unknown>>>;
+    seatPlansByClass: Record<string, Array<Record<string, unknown> & { seats: Array<Record<string, unknown>> }>>;
+    preferences: Record<string, unknown>;
+    version: number;
+  };
+}
 
-    expect(backup).toEqual({
-      schemaVersion: CLOUD_BACKUP_SCHEMA_VERSION,
-      savedAt: "2026-01-03T00:00:00.000Z",
-      appData: {
-        version: 2,
-        classes: [
-          createClassroom({
-            id: "class-alpha",
-            lastViewedSeatPlanId: "seatplan-alpha",
-          }),
-        ],
-        studentsByClass: {
-          "class-alpha": [],
-        },
-        seatPlansByClass: {
-          "class-alpha": [createSeatPlan({ id: "seatplan-alpha" })],
-        },
-        preferences: {
-          language: "ko",
-          lastBackupAt: "2026-01-03T00:00:00.000Z",
-          recentClassId: "class-alpha",
-          timerMinutes: 5,
-        },
-      },
-    });
-  });
-
-  it("rejects backups with an unsupported explicit schema version", () => {
-    expect(
-      normalizeCloudBackup(
-        {
-          schemaVersion: 999,
-          savedAt: "2026-01-03T00:00:00.000Z",
-          appData: {
-            version: 1,
-            classes: [createClassroom()],
-            studentsByClass: {
-              "class-alpha": [createStudent()],
-            },
-            seatPlansByClass: {
-              "class-alpha": [createSeatPlan()],
-            },
-            preferences: {
-              language: "en",
-            },
-          },
-        },
-        "ko",
-      ),
-    ).toBeNull();
-  });
-
-  it("hydrates lastBackupAt from legacy envelope metadata when preferences are missing it", () => {
-    const backup = normalizeCloudBackup(
-      {
-        savedAt: "2026-01-04T00:00:00.000Z",
-        appData: {
-          version: 1,
-          classes: [createClassroom()],
-          studentsByClass: {
-            "class-alpha": [],
-          },
-          seatPlansByClass: {
-            "class-alpha": [],
-          },
-          preferences: {
-            language: "en",
-          },
-        },
-      },
-      "ko",
-    );
-
-    expect(backup?.appData.preferences.lastBackupAt).toBe("2026-01-04T00:00:00.000Z");
-  });
-
-  it("generates a non-empty savedAt timestamp for legacy backups without metadata", () => {
-    const backup = normalizeCloudBackup(
-      {
-        version: 1,
-        classes: [],
-        studentsByClass: {},
-        seatPlansByClass: {},
-        preferences: {
-          language: "en",
-        },
-      },
-      "ko",
-    );
-
-    expect(backup).not.toBeNull();
-    expect(backup?.savedAt).toMatch(
-      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/,
-    );
-  });
+afterEach(() => {
+  firebaseTestState.getDoc.mockReset();
+  firebaseTestState.setDoc.mockReset();
 });
 
-describe("uploadCloudBackup", () => {
-  it("rejects oversized serialized UTF-8 backups before Firestore is written", async () => {
-    firebaseTestState.setDoc.mockResolvedValue(undefined);
-    const appData = {
-      ...createEmptyAppData("ko"),
-      classes: [createClassroom({ memo: "가".repeat(900 * 1024) })],
-      studentsByClass: { "class-alpha": [] },
-      seatPlansByClass: { "class-alpha": [] },
-      preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
-    };
+describe("cloud backup data boundary", () => {
+  it.each([
+    ["class", (data: ReturnType<typeof cloneStrictAppData>) => { data.classes[1].unexpected = true; }],
+    ["student", (data: ReturnType<typeof cloneStrictAppData>) => { data.studentsByClass["class-alpha"][1].gender = "unknown"; }],
+    ["seat plan", (data: ReturnType<typeof cloneStrictAppData>) => { data.seatPlansByClass["class-alpha"][1].title = ""; }],
+    ["seat", (data: ReturnType<typeof cloneStrictAppData>) => { data.seatPlansByClass["class-alpha"][0].seats[1].side = "middle"; }],
+    ["orphan map key", (data: ReturnType<typeof cloneStrictAppData>) => { data.studentsByClass.orphan = []; }],
+  ])("rejects a malformed middle %s before setDoc", async (_label, mutate) => {
+    const malformed = cloneStrictAppData();
+    mutate(malformed);
 
-    await expect(uploadCloudBackup("owner", appData)).rejects.toMatchObject({
-      name: "CloudBackupTooLargeError",
+    await expect(uploadCloudBackup("owner", malformed as never)).rejects.toMatchObject({
+      name: "CloudBackupValidationError",
     });
     expect(firebaseTestState.setDoc).not.toHaveBeenCalled();
+  });
+
+  it("writes only a serialized schema v2 backup document", async () => {
+    firebaseTestState.setDoc.mockResolvedValue(undefined);
+
+    await uploadCloudBackup("owner", createStrictAppData());
+
+    expect(firebaseTestState.setDoc).toHaveBeenCalledWith(
+      {},
+      expect.objectContaining({
+        schemaVersion: 2,
+        appDataVersion: 2,
+        timerMinutes: 5,
+        payload: expect.any(String),
+      }),
+    );
+  });
+
+  it("rejects corrupt serialized payloads and metadata mismatches on download", async () => {
+    firebaseTestState.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ schemaVersion: 2, savedAt: "2026-04-15T12:00:00.000Z", appDataVersion: 2, payload: "{broken" }),
+    });
+    await expect(downloadCloudBackup("owner", "ko")).rejects.toMatchObject({
+      name: "CloudBackupValidationError",
+    });
+
+    const payload = JSON.stringify(createStrictAppData());
+    firebaseTestState.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ schemaVersion: 2, savedAt: "2026-04-15T12:00:00.000Z", appDataVersion: 2, timerMinutes: 6, payload }),
+    });
+    await expect(downloadCloudBackup("owner", "ko")).rejects.toMatchObject({
+      name: "CloudBackupValidationError",
+    });
+  });
+
+  it("reads a strict legacy object schema v1 backup", async () => {
+    const legacy = cloneStrictAppData();
+    legacy.version = 1;
+    delete legacy.preferences.timerMinutes;
+    firebaseTestState.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ schemaVersion: 1, savedAt: "2026-04-15T12:00:00.000Z", appData: legacy }),
+    });
+
+    await expect(downloadCloudBackup("owner", "en")).resolves.toMatchObject({
+      schemaVersion: 1,
+      savedAt: "2026-04-15T12:00:00.000Z",
+      appData: { version: 2, preferences: { timerMinutes: 5 } },
+    });
+  });
+
+  it("allows the exact payload byte limit and rejects limit plus one with bytes and limit", () => {
+    expect(() => assertCloudBackupPayloadSize("a".repeat(MAX_CLOUD_BACKUP_BYTES))).not.toThrow();
+    expect(() => assertCloudBackupPayloadSize("a".repeat(MAX_CLOUD_BACKUP_BYTES + 1))).toThrow(
+      expect.objectContaining({
+        name: "CloudBackupTooLargeError",
+        bytes: MAX_CLOUD_BACKUP_BYTES + 1,
+        limit: MAX_CLOUD_BACKUP_BYTES,
+      }),
+    );
   });
 });
