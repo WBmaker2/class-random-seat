@@ -435,6 +435,8 @@ git commit -m "fix: preserve seat layout on mobile"
 - Create: `src/components/manage/seat-plan-panel.tsx`
 - Create: `src/components/manage/backup-panel.tsx`
 - Create: `src/components/manage/manage-dialogs.tsx`
+- Create: `src/components/update-history.tsx`
+- Create: `src/lib/update-history.ts`
 - Create: `src/lib/student-import.ts`
 - Create: `src/lib/student-import.test.ts`
 - Modify: `src/components/manage-app.tsx`
@@ -443,7 +445,7 @@ git commit -m "fix: preserve seat layout on mobile"
 - Modify: `tests/smoke/app.spec.ts`
 
 **Interfaces:**
-- Produces: mobile management tabs, compact searchable student list, bulk student paste import, class/seat-plan deletion, portable export/import controls, recovery restore, and one-level seat-plan undo.
+- Produces: mobile management tabs, compact searchable student list, bulk student paste import, class/seat-plan deletion, portable export/import controls, recovery restore, one-level seat-plan undo, and an accessible in-app update history.
 - Consumes: Task 2 persistence/import APIs, Task 3 lifecycle APIs, Task 5 `SeatGrid`.
 
 - [ ] **Step 1: Write failing import and management-flow tests**
@@ -479,11 +481,17 @@ Random reassignment must store the previous seat list in component state and exp
 
 Move cloud backup into the `backup` section. Export downloads `class-random-seat-backup-YYYY-MM-DD.json`. Import reads a selected JSON file, validates with `parsePortableBackup`, shows class/student/seat-plan counts, then applies only after confirmation.
 
-- [ ] **Step 6: Tighten visual hierarchy**
+- [ ] **Step 6: Add the in-app update history**
+
+Create a shared compact `업데이트 내역` / `Update history` button in an appropriate header utility area on both home and management pages. It opens an accessible dialog containing the original development date, latest improvement date, version/date labels, and concise entries for the production hardening, persistence, data lifecycle, timer, responsive UI, and management improvements delivered by this plan.
+
+Keep the data in `src/lib/update-history.ts` as the single source of truth so every future app change can append a short dated entry. Add Playwright coverage for opening and closing the history on desktop and mobile, keyboard focus restoration, and visible development/improvement dates.
+
+- [ ] **Step 7: Tighten visual hierarchy**
 
 Reduce repeated hero storage copy to one sentence and a compact status pill. Keep the seat-plan workspace as the dominant surface. On desktop, render home random picker and timer in a two-column tool grid; on mobile retain stacked sections.
 
-- [ ] **Step 7: Verify**
+- [ ] **Step 8: Verify**
 
 Run:
 
@@ -495,10 +503,10 @@ PLAYWRIGHT_SKIP_BUILD=1 npm run test:smoke
 
 Expected: import/unit tests and all desktop/mobile management flows pass.
 
-- [ ] **Step 8: Commit**
+- [ ] **Step 9: Commit**
 
 ```bash
-git add src/components/manage src/components/manage-app.tsx src/components/dashboard-app.module.css src/lib/student-import.ts src/lib/student-import.test.ts src/lib/i18n.ts tests/smoke/app.spec.ts
+git add src/components/manage src/components/update-history.tsx src/components/manage-app.tsx src/components/home-app.tsx src/components/dashboard-app.module.css src/lib/update-history.ts src/lib/student-import.ts src/lib/student-import.test.ts src/lib/i18n.ts tests/smoke/app.spec.ts
 git commit -m "feat: redesign teacher management workspace"
 ```
 
@@ -510,9 +518,10 @@ git commit -m "feat: redesign teacher management workspace"
 - Modify: `package.json`
 - Modify: `package-lock.json`
 - Modify: `.github/workflows/ci.yml`
+- Modify: `src/lib/update-history.ts`
 
 **Interfaces:**
-- Produces: documented version `1.1.0`, complete verification command, accurate architecture and recovery instructions.
+- Produces: documented version `1.1.0`, complete verification command, accurate architecture and recovery instructions, and a release-matched in-app history entry.
 - Consumes: All prior task interfaces and tests.
 
 - [ ] **Step 1: Add final CI gates**
@@ -537,6 +546,7 @@ Set package version to `1.1.0`. Document:
 - accurate persisted timer minutes
 - responsive seat-board horizontal scrolling
 - mobile management navigation
+- in-app update-history button, development date, improvement date, and the rule to append a concise dated entry whenever the app changes
 - Node 24 and every verification command
 ```
 
@@ -559,6 +569,6 @@ Confirm every global constraint and every task acceptance criterion against the 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add README.md PROJECT_CONTEXT.md package.json package-lock.json .github/workflows/ci.yml
+git add README.md PROJECT_CONTEXT.md package.json package-lock.json .github/workflows/ci.yml src/lib/update-history.ts
 git commit -m "docs: prepare version 1.1.0 release"
 ```
