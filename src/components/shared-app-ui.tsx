@@ -1,5 +1,6 @@
 "use client";
 
+import { CSSProperties } from "react";
 import clsx from "clsx";
 import styles from "@/components/dashboard-app.module.css";
 import { buildSeatPositions } from "@/lib/layout";
@@ -62,85 +63,112 @@ export function SeatGrid({
   selectedSeatIds?: string[];
 }) {
   const positions = buildSeatPositions(layout);
+  const boardStyle = { "--pairs-per-row": layout.pairsPerRow } as CSSProperties;
 
   return (
-    <>
-      {Array.from({ length: layout.rows }, (_, index) => index + 1).map((row) => {
-        const rowPositions = positions.filter((position) => position.row === row);
+    <div
+      className={styles.seatBoardViewport}
+      aria-label="Seat board"
+      data-testid="seat-board"
+      role="grid"
+    >
+      <div className={styles.seatBoard} style={boardStyle}>
+        {Array.from({ length: layout.rows }, (_, index) => index + 1).map((row) => {
+          const rowPositions = positions.filter((position) => position.row === row);
 
-        return (
-          <div className={styles.layoutRow} key={row}>
-            <div className={styles.rowBadge}>{row}</div>
-            <div className={styles.pairTrack}>
-              {Array.from({ length: layout.pairsPerRow }, (_, pairIndex) => pairIndex + 1).map(
-                (pair) => {
-                  const pairSeats = rowPositions.filter((position) => position.pair === pair);
+          return (
+            <div
+              aria-label={`Row ${row}`}
+              className={styles.layoutRow}
+              data-testid={`seat-row-${row}`}
+              key={row}
+              role="row"
+            >
+              <div aria-label={`Row ${row}`} className={styles.rowBadge} role="rowheader">
+                {row}
+              </div>
+              <div className={styles.pairTrack}>
+                {Array.from({ length: layout.pairsPerRow }, (_, pairIndex) => pairIndex + 1).map(
+                  (pair) => {
+                    const pairSeats = rowPositions.filter((position) => position.pair === pair);
 
-                  return (
-                    <div className={styles.pair} key={`${row}-${pair}`}>
-                      {pairSeats.map((position) => {
-                        const assigned = seats?.find((seat) => seat.seatId === position.seatId);
-                        const isClickable = Boolean(onSeatClick);
-                        const isSelected = selectedSeatIds?.includes(position.seatId) ?? false;
+                    return (
+                      <div className={styles.pair} data-seat-pair={`${row}-${pair}`} key={`${row}-${pair}`}>
+                        {pairSeats.map((position) => {
+                          const assigned = seats?.find((seat) => seat.seatId === position.seatId);
+                          const isClickable = Boolean(onSeatClick);
+                          const isSelected = selectedSeatIds?.includes(position.seatId) ?? false;
 
-                        const seatClassName = clsx(
-                          styles.seat,
-                          isClickable && styles.seatSelectable,
-                          isSelected && styles.seatSelected,
-                        );
-                        const ariaLabel = getSeatAriaLabel
-                          ? getSeatAriaLabel({
-                              position,
-                              assigned,
-                              isSelected,
-                              emptyLabel,
-                            })
-                          : `Row ${position.row}, pair ${position.pair}, ${position.side}, ${
-                              assigned?.studentName ?? emptyLabel
-                            }`;
+                          const seatClassName = clsx(
+                            styles.seat,
+                            isClickable && styles.seatSelectable,
+                            isSelected && styles.seatSelected,
+                          );
+                          const ariaLabel = getSeatAriaLabel
+                            ? getSeatAriaLabel({
+                                position,
+                                assigned,
+                                isSelected,
+                                emptyLabel,
+                              })
+                            : `Row ${position.row}, pair ${position.pair}, ${position.side}, ${
+                                assigned?.studentName ?? emptyLabel
+                              }`;
 
-                        const content = (
-                          <>
-                            <span className={styles.seatName}>
-                              {assigned?.studentName ?? emptyLabel}
-                            </span>
-                            <span
-                              className={clsx(
-                                styles.seatMeta,
-                                !assigned?.studentName && styles.seatEmpty,
-                              )}
+                          const content = (
+                            <>
+                              <span
+                                className={styles.seatName}
+                                data-seat-name
+                                title={assigned?.studentName ?? emptyLabel}
+                              >
+                                {assigned?.studentName ?? emptyLabel}
+                              </span>
+                              <span
+                                className={clsx(
+                                  styles.seatMeta,
+                                  !assigned?.studentName && styles.seatEmpty,
+                                )}
+                              >
+                                {position.side === "left" ? "L" : "R"}
+                              </span>
+                            </>
+                          );
+
+                          return (
+                            <div
+                              aria-label={ariaLabel}
+                              data-seat-id={position.seatId}
+                              key={position.seatId}
+                              role="gridcell"
                             >
-                              {position.side === "left" ? "L" : "R"}
-                            </span>
-                          </>
-                        );
-
-                        return isClickable ? (
-                          <button
-                            className={clsx(seatClassName, styles.seatButton)}
-                            aria-label={ariaLabel}
-                            aria-pressed={isSelected}
-                            key={position.seatId}
-                            onClick={() => onSeatClick?.(position.seatId)}
-                            type="button"
-                          >
-                            {content}
-                          </button>
-                        ) : (
-                          <div className={seatClassName} key={position.seatId}>
-                            {content}
-                          </div>
-                        );
-                      })}
-                    </div>
-                  );
-                },
-              )}
+                              {isClickable ? (
+                                <button
+                                  aria-label={ariaLabel}
+                                  aria-pressed={isSelected}
+                                  className={clsx(seatClassName, styles.seatButton)}
+                                  data-seat-button-id={position.seatId}
+                                  onClick={() => onSeatClick?.(position.seatId)}
+                                  type="button"
+                                >
+                                  {content}
+                                </button>
+                              ) : (
+                                <div className={seatClassName}>{content}</div>
+                              )}
+                            </div>
+                          );
+                        })}
+                      </div>
+                    );
+                  },
+                )}
+              </div>
             </div>
-          </div>
-        );
-      })}
-    </>
+          );
+        })}
+      </div>
+    </div>
   );
 }
 
