@@ -31,6 +31,7 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
   const appDataRef = useRef(appData);
   const readyRef = useRef(ready);
   const persistenceTimerRef = useRef<number | null>(null);
+  const hasUnsavedDataRef = useRef(false);
   const flushPersistenceRef = useRef<() => void>(() => {});
 
   const flushPersistence = () => {
@@ -45,7 +46,7 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
     appDataRef.current = appData;
     readyRef.current = ready;
     flushPersistenceRef.current = () => {
-      if (!readyRef.current) {
+      if (!readyRef.current || !hasUnsavedDataRef.current) {
         return;
       }
 
@@ -56,6 +57,10 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
 
       const result = saveLocalAppData(appDataRef.current);
       setPersistenceError(result.ok ? null : result.code);
+
+      if (result.ok) {
+        hasUnsavedDataRef.current = false;
+      }
     };
   }, [appData, ready]);
   const applyDerivedSelection = (nextAppData: LocalAppData) => {
@@ -88,6 +93,7 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
       return;
     }
 
+    hasUnsavedDataRef.current = true;
     const timer = window.setTimeout(() => {
       if (persistenceTimerRef.current === timer) {
         persistenceTimerRef.current = null;

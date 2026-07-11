@@ -31,4 +31,44 @@ describe("saveLocalAppData", () => {
       code: "quota-exceeded",
     });
   });
+
+  it("does not mistake a generic error with a quota code for quota exhaustion", () => {
+    const codeOnlyStorage = {
+      setItem() {
+        throw Object.assign(new Error("Generic storage failure"), { code: 22 });
+      },
+    };
+
+    expect(saveLocalAppData(createEmptyAppData("en"), codeOnlyStorage)).toEqual({
+      ok: false,
+      code: "storage-unavailable",
+    });
+  });
+
+  it("reports the UTF-8 byte length of the serialized data", () => {
+    let savedValue = "";
+    const storage = {
+      setItem(_key: string, value: string) {
+        savedValue = value;
+      },
+    };
+    const data = {
+      ...createEmptyAppData("ko"),
+      classes: [
+        {
+          id: "class-alpha",
+          name: "한글",
+          memo: "",
+          layoutTemplate: { rows: 1, pairsPerRow: 1 },
+          createdAt: "2026-01-01T00:00:00.000Z",
+          updatedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    };
+
+    expect(saveLocalAppData(data, storage)).toEqual({
+      ok: true,
+      bytes: new TextEncoder().encode(savedValue).byteLength,
+    });
+  });
 });

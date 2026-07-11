@@ -25,8 +25,19 @@ function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function hasAppDataStructure(value: unknown): value is UnknownRecord {
+  return (
+    isRecord(value) &&
+    typeof value.version === "number" &&
+    Array.isArray(value.classes) &&
+    isRecord(value.studentsByClass) &&
+    isRecord(value.seatPlansByClass) &&
+    isRecord(value.preferences)
+  );
+}
+
 function isLegacyAppData(value: unknown): value is UnknownRecord {
-  return isRecord(value) && "version" in value && "classes" in value;
+  return isRecord(value) && typeof value.version === "number" && Array.isArray(value.classes);
 }
 
 export function createPortableBackup(appData: LocalAppData, savedAt = new Date().toISOString()): PortableBackup {
@@ -55,7 +66,7 @@ export function parsePortableBackup(raw: string, fallbackLanguage: Language): Po
       throw new PortableBackupParseError("unsupported-schema");
     }
 
-    if (typeof parsed.savedAt !== "string" || !parsed.savedAt || !isRecord(parsed.appData)) {
+    if (typeof parsed.savedAt !== "string" || !parsed.savedAt || !hasAppDataStructure(parsed.appData)) {
       throw new PortableBackupParseError("malformed-backup");
     }
 

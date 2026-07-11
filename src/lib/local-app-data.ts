@@ -27,12 +27,17 @@ function getUtf8ByteLength(value: string) {
 }
 
 function getPersistenceErrorCode(error: unknown): PersistenceErrorCode {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    (("name" in error && error.name === "QuotaExceededError") ||
-      ("code" in error && (error.code === 22 || error.code === 1014)))
-  ) {
+  if (typeof error !== "object" || error === null || !("name" in error)) {
+    return "storage-unavailable";
+  }
+
+  const name = error.name;
+  const code = "code" in error ? error.code : undefined;
+  const isKnownQuotaError =
+    name === "QuotaExceededError" || name === "NS_ERROR_DOM_QUOTA_REACHED";
+  const hasKnownQuotaCode = code === undefined || code === 22 || code === 1014;
+
+  if (isKnownQuotaError && hasKnownQuotaCode) {
     return "quota-exceeded";
   }
 

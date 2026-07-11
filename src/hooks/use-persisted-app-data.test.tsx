@@ -210,7 +210,7 @@ describe("usePersistedAppData", () => {
     });
   });
 
-  it("debounces persistence and flushes the newest state on pagehide and unmount", async () => {
+  it("writes once after debounce and does not duplicate it on pagehide or unmount", async () => {
     vi.useFakeTimers();
     const persistedAppData = createPersistedAppData("ko");
     testState.loadLocalAppDataMock.mockReturnValue(persistedAppData);
@@ -239,10 +239,27 @@ describe("usePersistedAppData", () => {
     expect(testState.saveLocalAppDataMock).not.toHaveBeenCalled();
 
     await act(async () => {
-      dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+      vi.advanceTimersByTime(1);
     });
+    expect(testState.saveLocalAppDataMock).toHaveBeenCalledTimes(1);
     expect(testState.saveLocalAppDataMock).toHaveBeenLastCalledWith(persistedAppData);
 
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+    });
+    expect(testState.saveLocalAppDataMock).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+
+    expect(testState.saveLocalAppDataMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("manually flushes the newest dirty state exactly once", async () => {
+    vi.useFakeTimers();
+    const persistedAppData = createPersistedAppData("ko");
     const latestData = {
       ...persistedAppData,
       preferences: {
@@ -250,15 +267,72 @@ describe("usePersistedAppData", () => {
         recentClassId: undefined,
       },
     };
+    testState.loadLocalAppDataMock.mockReturnValue(persistedAppData);
+
+    function Harness() {
+      const persisted = usePersistedAppData();
+      latestSnapshot = {
+        ...persisted,
+        language: testState.currentLanguage,
+        setLanguage: setMockLanguage,
+      };
+
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
     await act(async () => {
       latestSnapshot?.setAppData(latestData);
     });
+    await act(async () => {
+      latestSnapshot?.flushPersistence();
+    });
+
+    expect(testState.saveLocalAppDataMock).toHaveBeenCalledTimes(1);
+    expect(testState.saveLocalAppDataMock).toHaveBeenLastCalledWith(latestData);
 
     await act(async () => {
+      vi.advanceTimersByTime(200);
+      dom.window.dispatchEvent(new dom.window.Event("pagehide"));
       root?.unmount();
     });
     root = null;
 
-    expect(testState.saveLocalAppDataMock).toHaveBeenLastCalledWith(latestData);
+    expect(testState.saveLocalAppDataMock).toHaveBeenCalledTimes(1);
+  });
+
+  it("exposes and clears persistence errors after a failed manual flush", async () => {
+    vi.useFakeTimers();
+    const persistedAppData = createPersistedAppData("ko");
+    testState.loadLocalAppDataMock.mockReturnValue(persistedAppData);
+    testState.saveLocalAppDataMock.mockReturnValue({ ok: false, code: "quota-exceeded" });
+
+    function Harness() {
+      const persisted = usePersistedAppData();
+      latestSnapshot = {
+        ...persisted,
+        language: testState.currentLanguage,
+        setLanguage: setMockLanguage,
+      };
+
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    await act(async () => {
+      latestSnapshot?.flushPersistence();
+    });
+
+    expect(testState.saveLocalAppDataMock).toHaveBeenCalledTimes(1);
+    expect(latestSnapshot?.persistenceError).toBe("quota-exceeded");
+
+    await act(async () => {
+      latestSnapshot?.clearPersistenceError();
+    });
+    expect(latestSnapshot?.persistenceError).toBeNull();
   });
 });
