@@ -9,7 +9,8 @@ import {
   StudentRecord,
 } from "./types";
 
-const CURRENT_APP_DATA_VERSION = 1;
+const CURRENT_APP_DATA_VERSION = 2;
+const DEFAULT_TIMER_MINUTES = 5;
 
 type InitialSelection = {
   selectedClassId: string;
@@ -164,12 +165,17 @@ function normalizePreferences(
   );
   const lastBackupAt = isString(preferences.lastBackupAt) ? preferences.lastBackupAt : undefined;
   const lastRestoreAt = isString(preferences.lastRestoreAt) ? preferences.lastRestoreAt : undefined;
+  const timerMinutes =
+    typeof preferences.timerMinutes === "number" && Number.isFinite(preferences.timerMinutes)
+      ? Math.min(99, Math.max(1, Math.round(preferences.timerMinutes)))
+      : DEFAULT_TIMER_MINUTES;
 
   return {
     language: isLanguage(preferences.language) ? preferences.language : fallbackLanguage,
     ...(recentClassId ? { recentClassId } : {}),
     ...(lastBackupAt ? { lastBackupAt } : {}),
     ...(lastRestoreAt ? { lastRestoreAt } : {}),
+    timerMinutes,
   };
 }
 
@@ -181,6 +187,7 @@ export function createEmptyAppData(language: Language): LocalAppData {
     seatPlansByClass: {},
     preferences: {
       language,
+      timerMinutes: DEFAULT_TIMER_MINUTES,
     },
   };
 }

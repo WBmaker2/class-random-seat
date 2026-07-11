@@ -1,32 +1,81 @@
 import { createEmptyAppData, normalizeAppData } from "./app-data";
-import { Language, LocalAppData } from "./types";
+import { Language, LocalAppData, PersistenceErrorCode, PersistenceResult } from "./types";
 
 export const LOCAL_APP_DATA_KEY = "class-random-seat-app-data";
+export const LOCAL_RECOVERY_DATA_KEY = "class-random-seat-app-data-recovery";
+
+type LocalStorageWriter = Pick<Storage, "setItem">;
+
+function getLocalStorage(): Storage | null {
+  if (typeof window === "undefined") {
+    return null;
+  }
+
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function getUtf8ByteLength(value: string) {
+  if (typeof TextEncoder !== "undefined") {
+    return new TextEncoder().encode(value).byteLength;
+  }
+
+  return unescape(encodeURIComponent(value)).length;
+}
+
+function getPersistenceErrorCode(error: unknown): PersistenceErrorCode {
+  if (
+    typeof error === "object" &&
+    error !== null &&
+    (("name" in error && error.name === "QuotaExceededError") ||
+      ("code" in error && (error.code === 22 || error.code === 1014)))
+  ) {
+    return "quota-exceeded";
+  }
+
+  return "storage-unavailable";
+}
 
 export function loadLocalAppData(language: Language) {
   if (typeof window === "undefined") {
     return createEmptyAppData(language);
   }
 
-  const rawValue = window.localStorage.getItem(LOCAL_APP_DATA_KEY);
-
-  if (!rawValue) {
-    return createEmptyAppData(language);
-  }
-
   try {
+    const storage = getLocalStorage();
+    const rawValue = storage?.getItem(LOCAL_APP_DATA_KEY);
+
+    if (!rawValue) {
+      return createEmptyAppData(language);
+    }
+
     return normalizeAppData(JSON.parse(rawValue), language);
   } catch {
     return createEmptyAppData(language);
   }
 }
 
-export function saveLocalAppData(data: LocalAppData) {
-  if (typeof window === "undefined") {
-    return;
+export function saveLocalAppData(
+  data: LocalAppData,
+  storage: LocalStorageWriter | null = getLocalStorage(),
+): PersistenceResult {
+  if (!storage) {
+    return { ok: false, code: "storage-unavailable" };
   }
 
-  window.localStorage.setItem(LOCAL_APP_DATA_KEY, JSON.stringify(data));
+  try {
+    const serializedData = JSON.stringify(data);
+    const bytes = getUtf8ByteLength(serializedData);
+
+    storage.setItem(LOCAL_APP_DATA_KEY, serializedData);
+
+    return { ok: true, bytes };
+  } catch (error) {
+    return { ok: false, code: getPersistenceErrorCode(error) };
+  }
 }
 
 export function createLocalId(prefix: string) {

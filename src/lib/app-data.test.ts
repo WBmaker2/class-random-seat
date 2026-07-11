@@ -64,7 +64,7 @@ describe("normalizeAppData", () => {
         "ko",
       ),
     ).toEqual({
-      version: 1,
+      version: 2,
       classes: [createClassroom()],
       studentsByClass: {
         "class-alpha": [],
@@ -75,6 +75,7 @@ describe("normalizeAppData", () => {
       preferences: {
         language: "ko",
         recentClassId: "class-alpha",
+        timerMinutes: 5,
       },
     });
   });
@@ -99,7 +100,7 @@ describe("normalizeAppData", () => {
       "ko",
     );
 
-    expect(normalized.version).toBe(1);
+    expect(normalized.version).toBe(2);
     expect(normalized.classes).toEqual([createClassroom({ lastViewedSeatPlanId: "seatplan-alpha" })]);
     expect(normalized.studentsByClass["class-alpha"]).toEqual([createStudent()]);
     expect(normalized.seatPlansByClass["class-alpha"]).toEqual([createSeatPlan()]);
@@ -107,13 +108,14 @@ describe("normalizeAppData", () => {
       language: "en",
       recentClassId: "class-alpha",
       lastBackupAt: "2026-01-02T00:00:00.000Z",
+      timerMinutes: 5,
     });
   });
 
   it("normalizes stale recent and last-viewed selections to valid ids", () => {
     const normalized = normalizeAppData(
       {
-        version: 1,
+        version: 2,
         classes: [
           createClassroom({
             id: "class-alpha",
@@ -157,6 +159,52 @@ describe("normalizeAppData", () => {
       selectedSeatPlanId: "seatplan-alpha",
     });
   });
+
+  it("migrates version 1 data with the default timer duration", () => {
+    const normalized = normalizeAppData(
+      {
+        version: 1,
+        classes: [],
+        studentsByClass: {},
+        seatPlansByClass: {},
+        preferences: {
+          language: "ko",
+        },
+      },
+      "en",
+    );
+
+    expect(normalized.version).toBe(2);
+    expect(normalized.preferences.timerMinutes).toBe(5);
+  });
+
+  it("clamps timer minutes to a whole minute in the supported range", () => {
+    expect(
+      normalizeAppData(
+        {
+          version: 2,
+          classes: [],
+          studentsByClass: {},
+          seatPlansByClass: {},
+          preferences: { language: "en", timerMinutes: 0 },
+        },
+        "ko",
+      ).preferences.timerMinutes,
+    ).toBe(1);
+
+    expect(
+      normalizeAppData(
+        {
+          version: 2,
+          classes: [],
+          studentsByClass: {},
+          seatPlansByClass: {},
+          preferences: { language: "en", timerMinutes: 120.8 },
+        },
+        "ko",
+      ).preferences.timerMinutes,
+    ).toBe(99);
+  });
 });
 
 describe("normalizeCloudBackup", () => {
@@ -179,7 +227,7 @@ describe("normalizeCloudBackup", () => {
       schemaVersion: CLOUD_BACKUP_SCHEMA_VERSION,
       savedAt: "2026-01-02T00:00:00.000Z",
       appData: {
-        version: 1,
+        version: 2,
         classes: [createClassroom()],
         studentsByClass: {
           "class-alpha": [],
@@ -191,6 +239,7 @@ describe("normalizeCloudBackup", () => {
           language: "en",
           lastBackupAt: "2026-01-02T00:00:00.000Z",
           recentClassId: "class-alpha",
+          timerMinutes: 5,
         },
       },
     });
@@ -202,7 +251,7 @@ describe("normalizeCloudBackup", () => {
         schemaVersion: CLOUD_BACKUP_SCHEMA_VERSION,
         savedAt: "2026-01-03T00:00:00.000Z",
         appData: {
-          version: 1,
+          version: 2,
           classes: [
             createClassroom({
               id: "class-alpha",
@@ -226,7 +275,7 @@ describe("normalizeCloudBackup", () => {
       schemaVersion: CLOUD_BACKUP_SCHEMA_VERSION,
       savedAt: "2026-01-03T00:00:00.000Z",
       appData: {
-        version: 1,
+        version: 2,
         classes: [
           createClassroom({
             id: "class-alpha",
@@ -243,6 +292,7 @@ describe("normalizeCloudBackup", () => {
           language: "ko",
           lastBackupAt: "2026-01-03T00:00:00.000Z",
           recentClassId: "class-alpha",
+          timerMinutes: 5,
         },
       },
     });

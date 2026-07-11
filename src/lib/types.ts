@@ -76,6 +76,7 @@ export interface AppPreferences {
   recentClassId?: string;
   lastBackupAt?: string;
   lastRestoreAt?: string;
+  timerMinutes: number;
 }
 
 export interface LocalAppData {
@@ -91,3 +92,9 @@ export interface CloudBackupEnvelope {
   savedAt: string;
   appData: LocalAppData;
 }
+
+export type PersistenceErrorCode = "quota-exceeded" | "storage-unavailable";
+
+export type PersistenceResult =
+  | { ok: true; bytes: number }
+  | { ok: false; code: PersistenceErrorCode };

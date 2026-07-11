@@ -4,13 +4,19 @@ import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { createEmptyAppData } from "@/lib/app-data";
-import { ClassroomRecord, Language, LocalAppData, SeatPlanRecord } from "@/lib/types";
+import {
+  ClassroomRecord,
+  Language,
+  LocalAppData,
+  PersistenceResult,
+  SeatPlanRecord,
+} from "@/lib/types";
 
 import { usePersistedAppData } from "./use-persisted-app-data";
 
 const testState = vi.hoisted(() => ({
   loadLocalAppDataMock: vi.fn<(language: "ko" | "en") => LocalAppData>(),
-  saveLocalAppDataMock: vi.fn<(data: LocalAppData) => void>(),
+  saveLocalAppDataMock: vi.fn<(data: LocalAppData) => PersistenceResult>(),
   languageListeners: new Set<() => void>(),
   currentLanguage: "ko" as Language,
 }));
@@ -104,6 +110,7 @@ function createPersistedAppData(language: "ko" | "en"): LocalAppData {
     preferences: {
       language,
       recentClassId: "class-alpha",
+      timerMinutes: 5,
     },
   };
 }
@@ -130,6 +137,7 @@ describe("usePersistedAppData", () => {
 
     testState.loadLocalAppDataMock.mockReset();
     testState.saveLocalAppDataMock.mockReset();
+    testState.saveLocalAppDataMock.mockReturnValue({ ok: true, bytes: 0 });
     testState.languageListeners.clear();
     testState.currentLanguage = "ko";
     dom.window.localStorage.clear();
@@ -145,10 +153,12 @@ describe("usePersistedAppData", () => {
       });
       root = null;
     }
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   });
 
   it("syncs hydrated language, preserves hydrated data until ready, and updates preferences on later language changes", async () => {
+    vi.useFakeTimers();
     const persistedAppData = createPersistedAppData("en");
     testState.loadLocalAppDataMock.mockReturnValue(persistedAppData);
 
@@ -174,9 +184,13 @@ describe("usePersistedAppData", () => {
     expect(latestSnapshot?.appData.preferences.language).toBe("en");
     expect(latestSnapshot?.selectedClassId).toBe("class-alpha");
     expect(latestSnapshot?.selectedSeatPlanId).toBe("seatplan-alpha");
-    expect(testState.saveLocalAppDataMock).toHaveBeenCalledTimes(1);
-    expect(testState.saveLocalAppDataMock.mock.calls[0]?.[0]).toEqual(persistedAppData);
+    expect(testState.saveLocalAppDataMock).not.toHaveBeenCalled();
     expect(testState.saveLocalAppDataMock).not.toHaveBeenCalledWith(createEmptyAppData("ko"));
+
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
+    expect(testState.saveLocalAppDataMock).toHaveBeenCalledWith(persistedAppData);
 
     await act(async () => {
       latestSnapshot?.setLanguage("ko");
@@ -184,6 +198,9 @@ describe("usePersistedAppData", () => {
 
     expect(latestSnapshot?.language).toBe("ko");
     expect(latestSnapshot?.appData.preferences.language).toBe("ko");
+    await act(async () => {
+      vi.advanceTimersByTime(200);
+    });
     expect(testState.saveLocalAppDataMock).toHaveBeenLastCalledWith({
       ...persistedAppData,
       preferences: {
@@ -191,5 +208,57 @@ describe("usePersistedAppData", () => {
         language: "ko",
       },
     });
+  });
+
+  it("debounces persistence and flushes the newest state on pagehide and unmount", async () => {
+    vi.useFakeTimers();
+    const persistedAppData = createPersistedAppData("ko");
+    testState.loadLocalAppDataMock.mockReturnValue(persistedAppData);
+
+    function Harness() {
+      const persisted = usePersistedAppData();
+
+      latestSnapshot = {
+        ...persisted,
+        language: testState.currentLanguage,
+        setLanguage: setMockLanguage,
+      };
+
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+
+    expect(testState.saveLocalAppDataMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      vi.advanceTimersByTime(199);
+    });
+    expect(testState.saveLocalAppDataMock).not.toHaveBeenCalled();
+
+    await act(async () => {
+      dom.window.dispatchEvent(new dom.window.Event("pagehide"));
+    });
+    expect(testState.saveLocalAppDataMock).toHaveBeenLastCalledWith(persistedAppData);
+
+    const latestData = {
+      ...persistedAppData,
+      preferences: {
+        ...persistedAppData.preferences,
+        recentClassId: undefined,
+      },
+    };
+    await act(async () => {
+      latestSnapshot?.setAppData(latestData);
+    });
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+
+    expect(testState.saveLocalAppDataMock).toHaveBeenLastCalledWith(latestData);
   });
 });

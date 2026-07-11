@@ -4,7 +4,7 @@ import { Dispatch, SetStateAction, useEffect, useRef, useState } from "react";
 import { useLanguage } from "@/components/providers";
 import { createEmptyAppData, deriveInitialSelection } from "@/lib/app-data";
 import { loadLocalAppData, saveLocalAppData } from "@/lib/local-app-data";
-import { Language, LocalAppData } from "@/lib/types";
+import { Language, LocalAppData, PersistenceErrorCode } from "@/lib/types";
 
 type UsePersistedAppDataResult = {
   appData: LocalAppData;
@@ -15,6 +15,9 @@ type UsePersistedAppDataResult = {
   selectedSeatPlanId: string;
   setSelectedSeatPlanId: Dispatch<SetStateAction<string>>;
   applyDerivedSelection: (nextAppData: LocalAppData) => void;
+  persistenceError: PersistenceErrorCode | null;
+  clearPersistenceError: () => void;
+  flushPersistence: () => void;
 };
 
 export function usePersistedAppData(): UsePersistedAppDataResult {
@@ -23,7 +26,38 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
   const [ready, setReady] = useState(false);
   const [selectedClassId, setSelectedClassId] = useState("");
   const [selectedSeatPlanId, setSelectedSeatPlanId] = useState("");
+  const [persistenceError, setPersistenceError] = useState<PersistenceErrorCode | null>(null);
   const pendingHydratedLanguageRef = useRef<Language | null>(null);
+  const appDataRef = useRef(appData);
+  const readyRef = useRef(ready);
+  const persistenceTimerRef = useRef<number | null>(null);
+  const flushPersistenceRef = useRef<() => void>(() => {});
+
+  const flushPersistence = () => {
+    flushPersistenceRef.current();
+  };
+
+  const clearPersistenceError = () => {
+    setPersistenceError(null);
+  };
+
+  useEffect(() => {
+    appDataRef.current = appData;
+    readyRef.current = ready;
+    flushPersistenceRef.current = () => {
+      if (!readyRef.current) {
+        return;
+      }
+
+      if (persistenceTimerRef.current !== null && typeof window !== "undefined") {
+        window.clearTimeout(persistenceTimerRef.current);
+        persistenceTimerRef.current = null;
+      }
+
+      const result = saveLocalAppData(appDataRef.current);
+      setPersistenceError(result.ok ? null : result.code);
+    };
+  }, [appData, ready]);
   const applyDerivedSelection = (nextAppData: LocalAppData) => {
     const selection = deriveInitialSelection(nextAppData);
 
@@ -54,8 +88,47 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
       return;
     }
 
-    saveLocalAppData(appData);
+    const timer = window.setTimeout(() => {
+      if (persistenceTimerRef.current === timer) {
+        persistenceTimerRef.current = null;
+      }
+      flushPersistenceRef.current();
+    }, 200);
+    persistenceTimerRef.current = timer;
+
+    return () => {
+      if (persistenceTimerRef.current === timer) {
+        window.clearTimeout(timer);
+        persistenceTimerRef.current = null;
+      }
+    };
   }, [appData, ready]);
+
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+
+    const handlePageHide = () => {
+      flushPersistenceRef.current();
+    };
+
+    window.addEventListener("pagehide", handlePageHide);
+
+    return () => {
+      window.removeEventListener("pagehide", handlePageHide);
+    };
+  }, [ready]);
+
+  useEffect(() => {
+    if (!ready) {
+      return;
+    }
+
+    return () => {
+      flushPersistenceRef.current();
+    };
+  }, [ready]);
 
   useEffect(() => {
     if (!ready) {
@@ -97,5 +170,8 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
     selectedSeatPlanId,
     setSelectedSeatPlanId,
     applyDerivedSelection,
+    persistenceError,
+    clearPersistenceError,
+    flushPersistence,
   };
 }
