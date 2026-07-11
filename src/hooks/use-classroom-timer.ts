@@ -23,7 +23,7 @@ type UseClassroomTimerOptions = {
   onComplete?: () => void;
 };
 
-function clampMinutes(minutes: number) {
+export function normalizeClassroomTimerMinutes(minutes: number) {
   if (!Number.isFinite(minutes)) {
     return MIN_MINUTES;
   }
@@ -40,7 +40,7 @@ export function useClassroomTimer({
   onMinutesChange,
   onComplete,
 }: UseClassroomTimerOptions): ClassroomTimer {
-  const initialDuration = clampMinutes(initialMinutes);
+  const initialDuration = normalizeClassroomTimerMinutes(initialMinutes);
   const [minutes, setMinutesState] = useState(initialDuration);
   const [remainingSeconds, setRemainingSeconds] = useState(initialDuration * 60);
   const [running, setRunning] = useState(false);
@@ -62,7 +62,7 @@ export function useClassroomTimer({
   }, [onComplete]);
 
   useEffect(() => {
-    const nextMinutes = clampMinutes(initialMinutes);
+    const nextMinutes = normalizeClassroomTimerMinutes(initialMinutes);
 
     if (configuredMinutesRef.current === nextMinutes) {
       return;
@@ -147,7 +147,7 @@ export function useClassroomTimer({
   }, []);
 
   const setMinutes = (nextMinutes: number) => {
-    const clampedMinutes = clampMinutes(nextMinutes);
+    const clampedMinutes = normalizeClassroomTimerMinutes(nextMinutes);
     const nextRemainingSeconds = clampedMinutes * 60;
 
     minutesRef.current = clampedMinutes;

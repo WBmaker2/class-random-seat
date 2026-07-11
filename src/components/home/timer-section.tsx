@@ -3,7 +3,7 @@
 import { FormEvent, useState } from "react";
 import clsx from "clsx";
 import styles from "@/components/dashboard-app.module.css";
-import { ClassroomTimer } from "@/hooks/use-classroom-timer";
+import { ClassroomTimer, normalizeClassroomTimerMinutes } from "@/hooks/use-classroom-timer";
 import { Translation } from "@/lib/i18n";
 
 function formatTimer(seconds: number) {
@@ -25,15 +25,15 @@ export function TimerSection({ onStart, t, timer }: TimerSectionProps) {
   const [minutesInput, setMinutesInput] = useState(() => timer.minutes.toString());
   const [editingMinutes, setEditingMinutes] = useState(false);
 
-  const commitMinutes = () => {
-    const parsedMinutes = Number(minutesInput);
-    timer.setMinutes(Number.isFinite(parsedMinutes) ? parsedMinutes : 1);
+  const commitMinutes = (value = minutesInput) => {
+    timer.setMinutes(normalizeClassroomTimerMinutes(Number(value)));
     setEditingMinutes(false);
   };
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    commitMinutes();
+    const durationInput = event.currentTarget.elements.namedItem("timer-minutes");
+    commitMinutes(durationInput instanceof HTMLInputElement ? durationInput.value : minutesInput);
   };
 
   return (
@@ -45,7 +45,7 @@ export function TimerSection({ onStart, t, timer }: TimerSectionProps) {
         </div>
         <span className={styles.pill}>{formatTimer(timer.remainingSeconds)}</span>
       </div>
-      <form className={styles.fieldGrid} onSubmit={handleSubmit}>
+      <form className={styles.fieldGrid} noValidate onSubmit={handleSubmit}>
         <div className={clsx(styles.timerValue, timer.done && styles.timerDone)}>
           {formatTimer(timer.remainingSeconds)}
         </div>
@@ -69,9 +69,11 @@ export function TimerSection({ onStart, t, timer }: TimerSectionProps) {
           <input
             className={styles.input}
             id="custom-minutes-home"
+            name="timer-minutes"
             min={1}
             max={99}
-            onBlur={commitMinutes}
+            step={1}
+            onBlur={(event) => commitMinutes(event.currentTarget.value)}
             onChange={(event) => {
               setEditingMinutes(true);
               setMinutesInput(event.target.value);

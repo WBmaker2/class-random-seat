@@ -133,6 +133,28 @@ describe("useClassroomTimer", () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
+  it("calls completion once for each completed countdown after reset and restart", async () => {
+    const onComplete = vi.fn();
+    await renderTimer({ initialMinutes: 1, onComplete });
+
+    act(() => {
+      latestSnapshot?.start();
+    });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    act(() => {
+      latestSnapshot?.reset();
+      latestSnapshot?.start();
+    });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+      document.dispatchEvent(new dom.window.Event("visibilitychange"));
+    });
+
+    expect(onComplete).toHaveBeenCalledTimes(2);
+  });
+
   it("reconciles the remaining time immediately when the document becomes visible", async () => {
     await renderTimer({ initialMinutes: 5 });
 
@@ -190,6 +212,96 @@ describe("useClassroomTimer", () => {
     });
     expect(latestSnapshot).toMatchObject({ minutes: 99, remainingSeconds: 5940 });
     expect(onMinutesChange).toHaveBeenLastCalledWith(99);
+
+    act(() => {
+      latestSnapshot?.setMinutes(1.5);
+    });
+    expect(latestSnapshot).toMatchObject({ minutes: 2, remainingSeconds: 120 });
+    expect(onMinutesChange).toHaveBeenLastCalledWith(2);
+  });
+
+  it("uses rerendered callbacks without restarting the active countdown", async () => {
+    const initialOnComplete = vi.fn();
+    const latestOnComplete = vi.fn();
+    const initialOnMinutesChange = vi.fn();
+    const latestOnMinutesChange = vi.fn();
+    let options = {
+      initialMinutes: 1,
+      onComplete: initialOnComplete,
+      onMinutesChange: initialOnMinutesChange,
+    };
+
+    function Harness() {
+      latestSnapshot = useClassroomTimer(options);
+      return null;
+    }
+
+    await act(async () => {
+      root?.render(createElement(Harness));
+    });
+    act(() => {
+      latestSnapshot?.start();
+    });
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+
+    options = {
+      initialMinutes: 1,
+      onComplete: latestOnComplete,
+      onMinutesChange: latestOnMinutesChange,
+    };
+    await act(async () => {
+      root?.render(createElement(Harness));
+    });
+    expect(latestSnapshot).toMatchObject({ remainingSeconds: 50, running: true });
+
+    act(() => {
+      latestSnapshot?.setMinutes(1);
+    });
+    expect(initialOnMinutesChange).not.toHaveBeenCalled();
+    expect(latestOnMinutesChange).toHaveBeenCalledWith(1);
+
+    act(() => {
+      latestSnapshot?.start();
+    });
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    expect(initialOnComplete).not.toHaveBeenCalled();
+    expect(latestOnComplete).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves a local duration when persistence echoes it, then applies a different external preference", async () => {
+    let options = { initialMinutes: 5 };
+
+    function Harness() {
+      latestSnapshot = useClassroomTimer(options);
+      return null;
+    }
+
+    await act(async () => {
+      root?.render(createElement(Harness));
+    });
+    act(() => {
+      latestSnapshot?.setMinutes(3);
+      latestSnapshot?.start();
+    });
+    act(() => {
+      vi.advanceTimersByTime(1_000);
+    });
+
+    options = { initialMinutes: 3 };
+    await act(async () => {
+      root?.render(createElement(Harness));
+    });
+    expect(latestSnapshot).toMatchObject({ minutes: 3, remainingSeconds: 179, running: true });
+
+    options = { initialMinutes: 10 };
+    await act(async () => {
+      root?.render(createElement(Harness));
+    });
+    expect(latestSnapshot).toMatchObject({ minutes: 10, remainingSeconds: 600, running: false });
   });
 
   it("cleans up timers and document listeners without updates after unmount", async () => {
