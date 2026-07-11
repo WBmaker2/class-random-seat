@@ -96,14 +96,38 @@
 
 .layout {
   display: grid;
+  align-items: start;
   gap: 20px;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: minmax(320px, 0.72fr) minmax(0, 1.7fr);
 }
 
 .sidebar,
 .main {
   display: grid;
   gap: 20px;
+}
+
+.sidebar {
+  align-content: start;
+  align-self: start;
+}
+
+.homeToolGrid {
+  display: grid;
+  align-items: start;
+  gap: 20px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(300px, 0.85fr);
+}
+
+.manageSectionNav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.7);
+  box-shadow: 0 10px 28px rgba(37, 74, 118, 0.08);
 }
 
 .card {
@@ -507,6 +531,66 @@
   gap: 8px;
 }
 
+.manageListItem {
+  display: grid;
+  align-items: stretch;
+  gap: 8px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.manageListItem .planItem {
+  width: 100%;
+  text-align: left;
+}
+
+.studentPanel {
+  min-height: 0;
+}
+
+.studentListScroll {
+  max-block-size: min(42vh, 34rem);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-right: 4px;
+}
+
+.bulkImportPanel,
+.backupGroup {
+  display: grid;
+  gap: 12px;
+  padding: 16px;
+  border: 1px solid rgba(18, 129, 196, 0.15);
+  border-radius: 20px;
+  background: rgba(18, 129, 196, 0.05);
+}
+
+.backupGroups {
+  display: grid;
+  gap: 16px;
+}
+
+.importWarning,
+.importErrors {
+  margin: 0;
+  border-radius: 14px;
+  font-size: 0.92rem;
+  line-height: 1.5;
+}
+
+.importWarning {
+  padding: 10px 12px;
+  background: rgba(194, 121, 15, 0.12);
+  color: #7a5005;
+}
+
+.importErrors {
+  display: grid;
+  gap: 4px;
+  padding: 10px 12px 10px 30px;
+  background: rgba(214, 69, 93, 0.1);
+  color: #9d2440;
+}
+
 .mainGrid {
   display: grid;
   gap: 20px;
@@ -643,6 +727,31 @@
 .footerNote {
   color: var(--ink-soft);
   font-size: 0.9rem;
+}
+
+.updateHistoryMeta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.updateHistoryList {
+  display: grid;
+  gap: 10px;
+  max-block-size: min(52vh, 440px);
+  margin: 18px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.updateHistoryItem {
+  display: grid;
+  gap: 8px;
+  padding: 14px;
+  border: 1px solid rgba(92, 109, 130, 0.14);
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.74);
 }
 
 .selectionStrip {
@@ -786,7 +895,6 @@
 }
 
 @media (max-width: 1100px) {
-  .layout,
   .mainColumns {
     grid-template-columns: 1fr;
   }
@@ -796,7 +904,9 @@
   .hero,
   .cardHeader,
   .itemHead,
-  .fieldRow {
+  .fieldRow,
+  .layout,
+  .homeToolGrid {
     grid-template-columns: 1fr;
     display: grid;
   }
@@ -807,6 +917,19 @@
 
   .gridStats {
     grid-template-columns: 1fr;
+  }
+
+  .manageSectionNav {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .manageSectionNav .tabButton {
+    width: 100%;
+  }
+
+  .studentListScroll {
+    max-block-size: none;
   }
 }
 

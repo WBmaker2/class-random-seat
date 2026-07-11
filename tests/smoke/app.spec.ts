@@ -12,6 +12,7 @@ const timerPattern = /타이머|Timer/;
 const classesPattern = /학급|Classes/;
 const studentsPattern = /학생|Students/;
 const englishButtonPattern = /^English$/;
+const manageSectionNavPattern = /관리 섹션|Management sections/;
 const addClassButtonPattern = /^학급 등록$|^Add class$/;
 const saveButtonPattern = /^저장$|^Save$/;
 const addStudentButtonPattern = /^학생 등록$|^Add student$/;
@@ -157,7 +158,7 @@ test("home page renders its primary sections", async ({ page }) => {
   assertNoClientErrors();
 });
 
-test("manage page renders its primary sections", async ({ page }) => {
+test("manage page renders its primary sections", async ({ page }, testInfo) => {
   const assertNoClientErrors = captureClientErrors(page);
 
   await page.goto("/manage");
@@ -165,12 +166,33 @@ test("manage page renders its primary sections", async ({ page }) => {
   await expect(page.locator("main")).toBeVisible();
   await expect(page.getByRole("heading", { level: 1, name: manageTitlePattern })).toBeVisible();
   await expect(page.getByRole("heading", { level: 2, name: classesPattern })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: studentsPattern })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: seatPlansPattern })).toBeVisible();
+
+  const sectionNav = page.getByRole("navigation", { name: manageSectionNavPattern });
+  if (testInfo.project.name === "mobile-chromium") {
+    await expect(sectionNav.getByRole("button", { name: classesPattern })).toHaveAttribute(
+      "aria-current",
+      "page",
+    );
+    await sectionNav.getByRole("button", { name: studentsPattern }).click();
+    await expect(page.getByRole("heading", { level: 2, name: studentsPattern })).toBeVisible();
+    await sectionNav.getByRole("button", { name: seatPlansPattern }).click();
+    await expect(page.getByRole("heading", { level: 2, name: seatPlansPattern })).toBeVisible();
+    await sectionNav.getByRole("button", { name: classesPattern }).click();
+  } else {
+    await expect(page.getByRole("heading", { level: 2, name: studentsPattern })).toBeVisible();
+    await expect(page.getByRole("heading", { level: 2, name: seatPlansPattern })).toBeVisible();
+  }
 
   await page.getByRole("button", { name: englishButtonPattern }).click();
   await expect(page.getByRole("heading", { level: 1, name: /Teacher Admin Page/ })).toBeVisible();
-  await expect(page.getByRole("heading", { level: 2, name: /Seat plans/ })).toBeVisible();
+  const englishSectionNav = page.getByRole("navigation", { name: "Management sections" });
+  if (testInfo.project.name === "mobile-chromium") {
+    await englishSectionNav.getByRole("button", { name: "Seat plans" }).click();
+    await expect(page.getByRole("heading", { level: 2, name: /Seat plans/ })).toBeVisible();
+    await englishSectionNav.getByRole("button", { name: "Classes" }).click();
+  } else {
+    await expect(page.getByRole("heading", { level: 2, name: /Seat plans/ })).toBeVisible();
+  }
 
   await page.getByRole("button", { name: addClassButtonPattern }).click();
   const classDialog = page.locator('[role="dialog"]');
@@ -178,16 +200,25 @@ test("manage page renders its primary sections", async ({ page }) => {
   await page.locator("#class-name-manage").fill("Class A");
   await classDialog.getByRole("button", { name: saveButtonPattern }).click();
 
+  if (testInfo.project.name === "mobile-chromium") {
+    await englishSectionNav.getByRole("button", { name: "Students" }).click();
+  }
   await page.locator("#student-name-manage").fill("Kim");
   await page.getByRole("button", { name: addStudentButtonPattern }).click();
-  await expect(page.getByText("Kim")).toBeVisible();
+  await expect(page.getByTestId("manage-section-students").getByText("Kim", { exact: true })).toBeVisible();
 
+  if (testInfo.project.name === "mobile-chromium") {
+    await englishSectionNav.getByRole("button", { name: "Seat plans" }).click();
+  }
   await page.getByPlaceholder(seatPlanPlaceholderPattern).fill("April plan");
   await page.getByRole("button", { name: createSeatPlanButtonPattern }).click();
 
-  await page.getByRole("button", { name: /Kim/ }).first().click();
+  await page.getByRole("grid", { name: "Seat board" }).getByRole("button", { name: /Kim/ }).click();
   await expect(page.getByTestId("seat-selection-announcement")).toContainText(/Selected|선택/);
 
+  if (testInfo.project.name === "mobile-chromium") {
+    await englishSectionNav.getByRole("button", { name: "Students" }).click();
+  }
   const deleteStudentButton = page.getByRole("button", { name: deleteButtonPattern }).first();
   await deleteStudentButton.click();
 
@@ -312,9 +343,16 @@ test("seat grid keyboard order skips empty cells and keeps focus visible with re
   await page.emulateMedia({ reducedMotion: "reduce" });
   await seedMobileGeometryClassroom(page);
   await page.goto("/manage");
+  await page
+    .getByRole("navigation", { name: "Management sections" })
+    .getByRole("button", { name: "Seat plans" })
+    .click();
 
   const board = page.getByRole("grid", { name: "Seat board" });
-  const planItem = page.getByRole("button", { name: /Mobile geometry plan/ }).first();
+  const planItem = page
+    .getByTestId("manage-section-seat-plans")
+    .getByRole("button", { name: /^Mobile geometry plan/ });
+  const deletePlanButton = page.getByRole("button", { name: "Delete seat plan: Mobile geometry plan" });
   const firstSeat = page.locator('[data-seat-button-id="r1-p1-left"]');
   const nextSeat = page.locator('[data-seat-button-id="r1-p2-left"]');
   const focusedSeat = page.locator('[data-seat-button-id="r1-p3-left"]');
@@ -330,6 +368,8 @@ test("seat grid keyboard order skips empty cells and keeps focus visible with re
 
   await tabUntilFocused(page, planItem, "the seat-plan item");
   await expect(planItem).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(deletePlanButton).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(firstSeat).toBeFocused();
   await page.keyboard.press("Tab");
@@ -371,4 +411,222 @@ test("seat grid keyboard order skips empty cells and keeps focus visible with re
   expect(await board.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   expect(seatBox.x).toBeGreaterThanOrEqual(boardBox.x);
   expect(seatBox.x + seatBox.width).toBeLessThanOrEqual(boardBox.x + boardBox.width);
+});
+
+function createManagementWorkspaceData() {
+  const timestamp = "2026-07-12T00:00:00.000Z";
+  const classAlphaId = "class-alpha";
+  const classBetaId = "class-beta";
+  const firstPlanId = "seatplan-first";
+  const secondPlanId = "seatplan-second";
+  const students = [
+    {
+      id: "student-kim",
+      name: "Kim",
+      gender: "male",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+    {
+      id: "student-lee",
+      name: "Lee",
+      gender: "female",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    },
+  ];
+  const seats = [
+    {
+      seatId: "r1-p1-left",
+      row: 1,
+      pair: 1,
+      side: "left",
+      studentId: "student-kim",
+      studentName: "Kim",
+      gender: "male",
+    },
+    {
+      seatId: "r1-p1-right",
+      row: 1,
+      pair: 1,
+      side: "right",
+      studentId: "student-lee",
+      studentName: "Lee",
+      gender: "female",
+    },
+  ];
+
+  return {
+    version: 2,
+    classes: [
+      {
+        id: classAlphaId,
+        name: "Alpha",
+        memo: "",
+        layoutTemplate: { rows: 1, pairsPerRow: 1 },
+        lastViewedSeatPlanId: secondPlanId,
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      },
+      {
+        id: classBetaId,
+        name: "Beta",
+        memo: "",
+        layoutTemplate: { rows: 1, pairsPerRow: 1 },
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      },
+    ],
+    studentsByClass: {
+      [classAlphaId]: students,
+      [classBetaId]: [],
+    },
+    seatPlansByClass: {
+      [classAlphaId]: [
+        {
+          id: firstPlanId,
+          title: "First plan",
+          assignmentMode: "random",
+          layoutTemplate: { rows: 1, pairsPerRow: 1 },
+          seats,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+        {
+          id: secondPlanId,
+          title: "Second plan",
+          assignmentMode: "random",
+          layoutTemplate: { rows: 1, pairsPerRow: 1 },
+          seats,
+          createdAt: timestamp,
+          updatedAt: timestamp,
+        },
+      ],
+      [classBetaId]: [],
+    },
+    preferences: {
+      language: "ko",
+      recentClassId: classAlphaId,
+      timerMinutes: 5,
+    },
+  };
+}
+
+async function seedManagementWorkspace(page: Page) {
+  const data = createManagementWorkspaceData();
+
+  await page.addInitScript(
+    ({ key, value }) => window.localStorage.setItem(key, JSON.stringify(value)),
+    { key: LOCAL_APP_DATA_KEY, value: data },
+  );
+}
+
+test("update history opens from home and restores focus after Escape and close", async ({ page }) => {
+  await page.goto("/");
+
+  const trigger = page.getByRole("button", { name: "업데이트 내역" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "업데이트 내역" });
+  await expect(dialog).toContainText("2026-03-17");
+  await expect(dialog).toContainText("2026-07-12");
+  await expect(dialog).toContainText("관리 워크스페이스 재설계");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
+  await dialog.getByRole("button", { name: "닫기" }).click();
+  await expect(trigger).toBeFocused();
+});
+
+test("update history is available on the management page", async ({ page }) => {
+  await page.goto("/manage");
+
+  const trigger = page.getByRole("button", { name: "업데이트 내역" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "업데이트 내역" });
+  await expect(dialog).toContainText("개발 시작");
+  await expect(dialog).toContainText("최근 개선");
+  await dialog.getByRole("button", { name: "닫기" }).click();
+  await expect(trigger).toBeFocused();
+});
+
+test("mobile management navigation keeps one section active at a time", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "mobile-chromium", "Mobile navigation is covered by the mobile project.");
+  await seedManagementWorkspace(page);
+  await page.goto("/manage");
+
+  const nav = page.getByRole("navigation", { name: "관리 섹션" });
+  await expect(nav.getByRole("button", { name: "학급" })).toHaveAttribute("aria-current", "page");
+  await nav.getByRole("button", { name: "학생" }).click();
+  await expect(page.getByTestId("manage-section-students")).toBeVisible();
+  await expect(page.getByTestId("manage-section-classes")).toHaveCount(0);
+  await nav.getByRole("button", { name: "백업" }).click();
+  await expect(page.getByTestId("manage-section-backup")).toBeVisible();
+  await expect(page.getByTestId("manage-section-students")).toHaveCount(0);
+});
+
+test("teacher actions confirm deletions, fall back after deleting a seat plan, and undo reassignment", async ({ page }) => {
+  await seedManagementWorkspace(page);
+  await page.goto("/manage");
+  const nav = page.getByRole("navigation", { name: "관리 섹션" });
+  await nav.getByRole("button", { name: "자리표" }).click();
+
+  await page.getByRole("button", { name: "자리표 삭제: Second plan" }).click();
+  const dialog = page.getByRole("dialog", { name: "자리표 삭제" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole("button", { name: "삭제" }).click();
+  await expect(page.getByRole("button", { name: /^First plan 성별 구분 없이 랜덤/ })).toHaveAttribute("aria-pressed", "true");
+
+  await page.getByRole("button", { name: "랜덤 재배정" }).click();
+  const undo = page.getByRole("button", { name: "실행 취소" });
+  await expect(undo).toBeVisible();
+  await undo.click();
+  await expect(undo).toHaveCount(0);
+
+  await nav.getByRole("button", { name: "학급" }).click();
+  await page.getByRole("button", { name: "학급 삭제: Beta" }).click();
+  const classDialog = page.getByRole("dialog", { name: "학급 삭제" });
+  await expect(classDialog).toContainText("Beta");
+  await classDialog.getByRole("button", { name: "삭제" }).click();
+  await expect(page.getByRole("button", { name: /Beta/ })).toHaveCount(0);
+});
+
+test("backup workspace exports JSON and previews import before applying with recovery", async ({ page }, testInfo) => {
+  await seedManagementWorkspace(page);
+  await page.goto("/manage");
+  await page.getByRole("navigation", { name: "관리 섹션" }).getByRole("button", { name: "백업" }).click();
+
+  const download = page.waitForEvent("download");
+  await page.getByRole("button", { name: "JSON 내보내기" }).click();
+  expect((await download).suggestedFilename()).toMatch(/class-random-seat-backup-\d{4}-\d{2}-\d{2}\.json/);
+
+  const imported = createManagementWorkspaceData();
+  imported.classes = [
+    {
+      ...imported.classes[0],
+      id: "class-imported",
+      name: "Imported class",
+      lastViewedSeatPlanId: undefined,
+    },
+  ];
+  imported.studentsByClass = { "class-imported": [] };
+  imported.seatPlansByClass = { "class-imported": [] };
+  imported.preferences.recentClassId = "class-imported";
+  await page.getByTestId("portable-backup-input").setInputFiles({
+    name: "portable.json",
+    mimeType: "application/json",
+    buffer: Buffer.from(JSON.stringify({ schemaVersion: 1, savedAt: "2026-07-12T00:00:00.000Z", appData: imported })),
+  });
+
+  const preview = page.getByRole("dialog", { name: "가져오기 미리보기" });
+  await expect(preview).toContainText("1 학급");
+  await preview.getByRole("button", { name: "가져오기 적용" }).click();
+  await expect(page.getByRole("button", { name: "이전 로컬 데이터 복구" })).toBeVisible();
+  if (testInfo.project.name === "mobile-chromium") {
+    await page.getByRole("navigation", { name: "관리 섹션" }).getByRole("button", { name: "학급" }).click();
+  }
+  await expect(
+    page.getByTestId("manage-section-classes").getByRole("button", { name: /^Imported class/ }),
+  ).toBeVisible();
 });

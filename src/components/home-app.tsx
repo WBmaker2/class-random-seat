@@ -7,6 +7,7 @@ import styles from "@/components/dashboard-app.module.css";
 import { RandomPickerSection } from "@/components/home/random-picker-section";
 import { SeatPlanSection } from "@/components/home/seat-plan-section";
 import { TimerSection } from "@/components/home/timer-section";
+import { UpdateHistory } from "@/components/update-history";
 import { LanguageSwitch } from "@/components/shared-app-ui";
 import { useLanguage } from "@/components/providers";
 import { useClassroomTimer } from "@/hooks/use-classroom-timer";
@@ -357,7 +358,7 @@ export function HomeApp() {
       <div className={styles.frame}>
         <section className={styles.hero}>
           <div className={styles.heroCopy}>
-            <span className={styles.eyebrow}>{t("savedToFirebase")}</span>
+            <span className={styles.eyebrow}>{t("classroomTools")}</span>
             <div className={styles.titleRow}>
               <h1 className={styles.title}>{t("appTitle")}</h1>
               <span className={styles.versionText}>{APP_VERSION}</span>
@@ -365,10 +366,11 @@ export function HomeApp() {
             <p className={styles.subtitle}>{t("appSubtitle")}</p>
             <div className={styles.heroMetaRow}>
               <p className={styles.heroCompactNote}>{t("localModeCompact")}</p>
-              <span className={styles.pill}>{t("localOnlyHint")}</span>
+              <span className={styles.pill}>{t("localStatus")}</span>
             </div>
           </div>
           <div className={styles.heroActions}>
+            <UpdateHistory language={language} />
             <LanguageSwitch
               language={language}
               onChange={handleLanguageChange}
@@ -407,26 +409,28 @@ export function HomeApp() {
           t={t}
         />
 
-        <RandomPickerSection
-          animationKey={pickerAnimationKey}
-          candidates={pickerCandidates}
-          celebrationOpen={pickerCelebrationOpen}
-          count={pickerCount}
-          gender={pickerGender}
-          onCountChange={setPickerCount}
-          onDraw={() => {
-            void handleDrawStudents();
-          }}
-          onGenderChange={setPickerGender}
-          progressLabel={pickerProgressLabel}
-          progressText={pickerProgressText}
-          result={pickerResult}
-          selectedClass={selectedClass}
-          students={students}
-          t={t}
-        />
+        <div className={styles.homeToolGrid}>
+          <RandomPickerSection
+            animationKey={pickerAnimationKey}
+            candidates={pickerCandidates}
+            celebrationOpen={pickerCelebrationOpen}
+            count={pickerCount}
+            gender={pickerGender}
+            onCountChange={setPickerCount}
+            onDraw={() => {
+              void handleDrawStudents();
+            }}
+            onGenderChange={setPickerGender}
+            progressLabel={pickerProgressLabel}
+            progressText={pickerProgressText}
+            result={pickerResult}
+            selectedClass={selectedClass}
+            students={students}
+            t={t}
+          />
 
-        <TimerSection onStart={ensureAudioReady} t={t} timer={timer} />
+          <TimerSection onStart={ensureAudioReady} t={t} timer={timer} />
+        </div>
       </div>
 
     </main>

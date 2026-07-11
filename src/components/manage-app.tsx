@@ -2,39 +2,50 @@
 
 import Link from "next/link";
 import {
-  User,
-  getRedirectResult,
-  onAuthStateChanged,
-  signInWithPopup,
-  signInWithRedirect,
-  signOut,
-} from "firebase/auth";
-import { useEffect, useMemo, useRef, useState } from "react";
+  ChangeEvent,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
+import { User, getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from "firebase/auth";
 import clsx from "clsx";
+import { BackupPanel } from "@/components/manage/backup-panel";
+import { ClassPanel } from "@/components/manage/class-panel";
+import { ClassDialog, ConfirmationDialog } from "@/components/manage/manage-dialogs";
+import { ManageSection, ManageSectionNav } from "@/components/manage/manage-section-nav";
+import { SeatPlanPanel } from "@/components/manage/seat-plan-panel";
+import { StudentPanel } from "@/components/manage/student-panel";
+import { UpdateHistory } from "@/components/update-history";
 import styles from "@/components/dashboard-app.module.css";
-import { LanguageSwitch, SeatGrid, StatCard } from "@/components/shared-app-ui";
+import { LanguageSwitch } from "@/components/shared-app-ui";
 import { useLanguage } from "@/components/providers";
 import { usePersistedAppData } from "@/hooks/use-persisted-app-data";
-import { downloadCloudBackup, uploadCloudBackup } from "@/lib/firebase/data";
 import { getFirebaseAuth, googleProvider, hasFirebaseConfig } from "@/lib/firebase/client";
+import { downloadCloudBackup, uploadCloudBackup } from "@/lib/firebase/data";
 import { useI18n } from "@/lib/i18n";
 import { createLocalId } from "@/lib/local-app-data";
-import { generateSeatAssignments, getSeatCapacity } from "@/lib/layout";
 import {
   buildRestoredAppData,
-  removeStudentFromClass,
+  createRecoverySnapshot,
+  removeClassroom,
+  removeSeatPlan,
+  removeStudentPermanently,
   resolveDialogFocusTarget,
+  restoreRecoverySnapshot,
 } from "@/lib/manage-app-actions";
+import { generateSeatAssignments, getSeatCapacity } from "@/lib/layout";
+import { PortableBackup, PortableBackupParseError, createPortableBackup, parsePortableBackup } from "@/lib/portable-backup";
+import { ImportRowError, parseStudentImport } from "@/lib/student-import";
 import {
   ClassDraft,
-  CloudBackupEnvelope,
   ClassroomRecord,
-  Gender,
+  CloudBackupEnvelope,
   Language,
   LocalAppData,
+  SeatAssignment,
   SeatAssignmentMode,
   SeatPlanRecord,
-  SeatAssignment,
   StudentDraft,
   StudentRecord,
 } from "@/lib/types";
@@ -42,84 +53,25 @@ import {
 const DEFAULT_CLASS_DRAFT: ClassDraft = {
   name: "",
   memo: "",
-  layoutTemplate: {
-    rows: 4,
-    pairsPerRow: 3,
-  },
+  layoutTemplate: { rows: 4, pairsPerRow: 3 },
 };
 
-const DEFAULT_STUDENT_DRAFT: StudentDraft = {
-  name: "",
-  gender: "male",
-};
+const DEFAULT_STUDENT_DRAFT: StudentDraft = { name: "", gender: "male" };
 
 type PendingConfirm =
-  | {
-      kind: "restore";
-      backup: CloudBackupEnvelope;
-    }
-  | {
-      kind: "delete";
-      classId: string;
-      className: string;
-      student: StudentRecord;
-    };
+  | { kind: "cloud-restore"; backup: CloudBackupEnvelope }
+  | { kind: "portable-import"; backup: PortableBackup }
+  | { kind: "delete-class"; classroom: ClassroomRecord }
+  | { kind: "delete-seat-plan"; classroom: ClassroomRecord; seatPlan: SeatPlanRecord }
+  | { kind: "delete-student"; classroom: ClassroomRecord; student: StudentRecord };
 
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
+type UndoSnapshot = {
+  assignmentMode: SeatAssignmentMode;
+  seatPlanId: string;
+  seats: SeatAssignment[];
+};
 
-function getFocusableElements(container: HTMLElement | null) {
-  if (!container) {
-    return [];
-  }
-
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (element) => !element.hasAttribute("disabled") && element.tabIndex !== -1,
-  );
-}
-
-function trapDialogFocus(event: KeyboardEvent, container: HTMLElement | null) {
-  const focusableElements = getFocusableElements(container);
-
-  if (focusableElements.length === 0) {
-    event.preventDefault();
-    return;
-  }
-
-  const firstElement = focusableElements[0];
-  const lastElement = focusableElements.at(-1) ?? firstElement;
-  const activeElement = document.activeElement;
-
-  if (event.shiftKey && activeElement === firstElement) {
-    event.preventDefault();
-    lastElement.focus();
-  } else if (!event.shiftKey && activeElement === lastElement) {
-    event.preventDefault();
-    firstElement.focus();
-  }
-}
-
-function formatSeatLocation(
-  seat: Pick<SeatAssignment, "row" | "pair" | "side">,
-  language: Language,
-) {
-  const sideLabel =
-    seat.side === "left" ? (language === "ko" ? "왼쪽" : "left") : language === "ko" ? "오른쪽" : "right";
-
-  return language === "ko"
-    ? `${seat.row}행 ${seat.pair}짝 ${sideLabel}`
-    : `Row ${seat.row}, pair ${seat.pair}, ${sideLabel}`;
-}
-
-function formatSeatDescription(
-  seat: Pick<SeatAssignment, "row" | "pair" | "side" | "studentName">,
-  language: Language,
-  emptyLabel: string,
-) {
-  return `${formatSeatLocation(seat, language)}, ${seat.studentName ?? emptyLabel}`;
-}
-
-function formatDate(value?: string, language: Language = "ko") {
+function formatDate(value: string | undefined, language: Language) {
   if (!value) {
     return "";
   }
@@ -128,6 +80,17 @@ function formatDate(value?: string, language: Language = "ko") {
     dateStyle: "medium",
     timeStyle: "short",
   }).format(new Date(value));
+}
+
+function createUniqueStudentId(existingIds: Set<string>) {
+  let id = createLocalId("student");
+
+  while (existingIds.has(id)) {
+    id = createLocalId("student");
+  }
+
+  existingIds.add(id);
+  return id;
 }
 
 export function ManageApp() {
@@ -146,23 +109,29 @@ export function ManageApp() {
     setSelectedSeatPlanId,
     applyDerivedSelection,
   } = usePersistedAppData();
+  const [activeSection, setActiveSection] = useState<ManageSection>("classes");
+  const [isMobileWorkspace, setIsMobileWorkspace] = useState(false);
   const [classDialogOpen, setClassDialogOpen] = useState(false);
   const [classDialogMode, setClassDialogMode] = useState<"create" | "edit">("create");
   const [classDraft, setClassDraft] = useState<ClassDraft>(DEFAULT_CLASS_DRAFT);
   const [studentDraft, setStudentDraft] = useState<StudentDraft>(DEFAULT_STUDENT_DRAFT);
   const [editingStudentId, setEditingStudentId] = useState<string | null>(null);
+  const [studentSearchQuery, setStudentSearchQuery] = useState("");
+  const [studentImportText, setStudentImportText] = useState("");
+  const [studentImportErrors, setStudentImportErrors] = useState<ImportRowError[]>([]);
+  const [studentImportWarning, setStudentImportWarning] = useState("");
   const [seatPlanTitle, setSeatPlanTitle] = useState("");
   const [assignmentMode, setAssignmentMode] = useState<SeatAssignmentMode>("random");
   const [selectedSwapSeatIds, setSelectedSwapSeatIds] = useState<string[]>([]);
   const [selectionAnnouncement, setSelectionAnnouncement] = useState("");
+  const [undoSnapshot, setUndoSnapshot] = useState<UndoSnapshot | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingConfirm | null>(null);
+  const [recoveryAvailable, setRecoveryAvailable] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
-  const classDialogRef = useRef<HTMLDivElement | null>(null);
-  const confirmDialogRef = useRef<HTMLDivElement | null>(null);
-  const confirmCancelRef = useRef<HTMLButtonElement | null>(null);
   const lastDialogTriggerRef = useRef<HTMLElement | null>(null);
   const studentNameInputRef = useRef<HTMLInputElement | null>(null);
+
   const classes = appData.classes;
   const selectedClass = useMemo(
     () => classes.find((item) => item.id === selectedClassId) ?? null,
@@ -183,21 +152,22 @@ export function ManageApp() {
   const selectedSwapSeats = useMemo(
     () =>
       selectedSwapSeatIds
-        .map((seatId) => selectedSeatPlan?.seats.find((seat) => seat.seatId === seatId) ?? null)
-        .filter((seat): seat is NonNullable<typeof seat> => Boolean(seat)),
+        .map((seatId) => selectedSeatPlan?.seats.find((seat) => seat.seatId === seatId))
+        .filter((seat): seat is SeatAssignment => Boolean(seat)),
     [selectedSeatPlan, selectedSwapSeatIds],
   );
   const currentLayout =
-    selectedSeatPlan?.layoutTemplate ??
-    selectedClass?.layoutTemplate ??
-    DEFAULT_CLASS_DRAFT.layoutTemplate;
-  const studentGenderCounts = useMemo(
-    () => ({
-      male: students.filter((student) => student.gender === "male").length,
-      female: students.filter((student) => student.gender === "female").length,
-    }),
-    [students],
-  );
+    selectedSeatPlan?.layoutTemplate ?? selectedClass?.layoutTemplate ?? DEFAULT_CLASS_DRAFT.layoutTemplate;
+
+  useEffect(() => {
+    const mediaQuery = window.matchMedia("(max-width: 799px)");
+    const updateMobileWorkspace = () => setIsMobileWorkspace(mediaQuery.matches);
+
+    updateMobileWorkspace();
+    mediaQuery.addEventListener("change", updateMobileWorkspace);
+
+    return () => mediaQuery.removeEventListener("change", updateMobileWorkspace);
+  }, []);
 
   useEffect(() => {
     if (!hasFirebaseConfig) {
@@ -207,22 +177,19 @@ export function ManageApp() {
     const nextAuth = getFirebaseAuth();
 
     if (!nextAuth) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- An authentication initialization failure must release the disabled sign-in control.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Authentication initialization must release the disabled sign-in control.
       setAuthLoading(false);
       return undefined;
     }
 
     setAuth(nextAuth);
-
     void getRedirectResult(nextAuth)
       .then((result) => {
         if (result?.user) {
           setStatusMessage(t("backupConnected"));
         }
       })
-      .catch((error) => {
-        setErrorMessage(error instanceof Error ? error.message : "Sign-in failed.");
-      });
+      .catch((error) => setErrorMessage(error instanceof Error ? error.message : "Sign-in failed."));
 
     return onAuthStateChanged(nextAuth, (user) => {
       setAuthUser(user);
@@ -231,80 +198,28 @@ export function ManageApp() {
   }, [t]);
 
   useEffect(() => {
+    if (!localDataReady) {
+      return;
+    }
+
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Recovery visibility reflects browser storage after hydration.
+    setRecoveryAvailable(Boolean(restoreRecoverySnapshot(language)));
+  }, [language, localDataReady]);
+
+  useEffect(() => {
     if (selectedSeatPlan) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- The editor must reflect the persisted mode whenever the selected plan changes.
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- The editor mirrors a selected plan's persisted assignment mode.
       setAssignmentMode(selectedSeatPlan.assignmentMode);
     }
-
-    setSelectedSwapSeatIds([]);
-    setSelectionAnnouncement("");
-  }, [selectedSeatPlanId, selectedSeatPlan]);
-
-  useEffect(() => {
-    if (!pendingConfirm) {
-      return undefined;
-    }
-
-    const timeout = window.setTimeout(() => {
-      confirmCancelRef.current?.focus();
-    }, 0);
-
-    return () => {
-      window.clearTimeout(timeout);
-    };
-  }, [pendingConfirm]);
-
-  useEffect(() => {
-    const activeDialogRef = pendingConfirm ? confirmDialogRef : classDialogOpen ? classDialogRef : null;
-
-    if (!activeDialogRef) {
-      return undefined;
-    }
-
-    const focusTarget = activeDialogRef.current;
-    const focusTimer = window.setTimeout(() => {
-      getFocusableElements(focusTarget)[0]?.focus();
-    }, 0);
-    const queueRestoreFocus = () => {
-      const trigger = lastDialogTriggerRef.current;
-
-      window.setTimeout(() => {
-        trigger?.focus();
-        lastDialogTriggerRef.current = null;
-      }, 0);
-    };
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-
-        queueRestoreFocus();
-
-        if (pendingConfirm) {
-          setPendingConfirm(null);
-        } else {
-          setClassDialogOpen(false);
-        }
-
-        return;
-      }
-
-      if (event.key === "Tab") {
-        trapDialogFocus(event, activeDialogRef.current);
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [classDialogOpen, pendingConfirm]);
+  }, [selectedSeatPlan]);
 
   const clearMessages = () => {
     setStatusMessage("");
     setErrorMessage("");
+  };
+
+  const updateAppData = (updater: (current: LocalAppData) => LocalAppData) => {
+    setAppData((current) => updater(current));
   };
 
   const rememberDialogTrigger = () => {
@@ -326,8 +241,9 @@ export function ManageApp() {
     restoreDialogTriggerFocus();
   };
 
-  const updateAppData = (updater: (current: LocalAppData) => LocalAppData) => {
-    setAppData((current) => updater(current));
+  const closePendingConfirm = (fallback?: HTMLElement | null) => {
+    setPendingConfirm(null);
+    restoreDialogTriggerFocus(fallback);
   };
 
   const handleLanguageChange = (nextLanguage: Language) => {
@@ -363,11 +279,9 @@ export function ManageApp() {
   };
 
   const handleSignOut = async () => {
-    if (!auth) {
-      return;
+    if (auth) {
+      await signOut(auth);
     }
-
-    await signOut(auth);
   };
 
   const handleBackupToCloud = async () => {
@@ -382,11 +296,7 @@ export function ManageApp() {
       const now = new Date().toISOString();
       const nextData = {
         ...appData,
-        preferences: {
-          ...appData.preferences,
-          language,
-          lastBackupAt: now,
-        },
+        preferences: { ...appData.preferences, language, lastBackupAt: now },
       };
 
       await uploadCloudBackup(authUser.uid, nextData);
@@ -414,7 +324,7 @@ export function ManageApp() {
       }
 
       rememberDialogTrigger();
-      setPendingConfirm({ kind: "restore", backup });
+      setPendingConfirm({ kind: "cloud-restore", backup });
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Restore failed.");
     }
@@ -444,78 +354,6 @@ export function ManageApp() {
     setClassDialogOpen(true);
   };
 
-  const handleSelectClass = (classId: string) => {
-    clearMessages();
-    setSelectedClassId(classId);
-    updateAppData((current) => ({
-      ...current,
-      preferences: {
-        ...current.preferences,
-        recentClassId: classId,
-      },
-    }));
-
-    const nextClass = classes.find((item) => item.id === classId);
-    const nextSeatPlans = appData.seatPlansByClass[classId] ?? [];
-    setSelectedSeatPlanId(nextClass?.lastViewedSeatPlanId ?? nextSeatPlans[0]?.id ?? "");
-    setSelectedSwapSeatIds([]);
-    setSelectionAnnouncement("");
-  };
-
-  const handleSelectSeatPlan = (seatPlanId: string) => {
-    if (!selectedClass) {
-      return;
-    }
-
-    setSelectedSeatPlanId(seatPlanId);
-    setSelectedSwapSeatIds([]);
-    setSelectionAnnouncement("");
-    updateAppData((current) => ({
-      ...current,
-      classes: current.classes.map((item) =>
-        item.id === selectedClass.id
-          ? {
-              ...item,
-              lastViewedSeatPlanId: seatPlanId,
-              updatedAt: new Date().toISOString(),
-            }
-          : item,
-      ),
-    }));
-  };
-
-  const updateSelectedSeatPlan = (
-    updater: (seatPlan: SeatPlanRecord) => SeatPlanRecord,
-    successMessage: string,
-  ) => {
-    if (!selectedClass || !selectedSeatPlan) {
-      return;
-    }
-
-    const now = new Date().toISOString();
-
-    updateAppData((current) => ({
-      ...current,
-      seatPlansByClass: {
-        ...current.seatPlansByClass,
-        [selectedClass.id]: (current.seatPlansByClass[selectedClass.id] ?? []).map((seatPlan) =>
-          seatPlan.id === selectedSeatPlan.id ? updater({ ...seatPlan, updatedAt: now }) : seatPlan,
-        ),
-      },
-      classes: current.classes.map((item) =>
-        item.id === selectedClass.id
-          ? {
-              ...item,
-              lastViewedSeatPlanId: selectedSeatPlan.id,
-              updatedAt: now,
-            }
-          : item,
-      ),
-    }));
-
-    setStatusMessage(successMessage);
-  };
-
   const handleSaveClass = () => {
     clearMessages();
 
@@ -540,20 +378,12 @@ export function ManageApp() {
       updateAppData((current) => ({
         ...current,
         classes: [nextClass, ...current.classes],
-        studentsByClass: {
-          ...current.studentsByClass,
-          [classId]: [],
-        },
-        seatPlansByClass: {
-          ...current.seatPlansByClass,
-          [classId]: [],
-        },
-        preferences: {
-          ...current.preferences,
-          recentClassId: classId,
-        },
+        studentsByClass: { ...current.studentsByClass, [classId]: [] },
+        seatPlansByClass: { ...current.seatPlansByClass, [classId]: [] },
+        preferences: { ...current.preferences, recentClassId: classId },
       }));
       setSelectedClassId(classId);
+      setSelectedSeatPlanId("");
     } else if (selectedClass) {
       updateAppData((current) => ({
         ...current,
@@ -575,6 +405,76 @@ export function ManageApp() {
     setStatusMessage(t("saveSuccessful"));
   };
 
+  const handleSelectClass = (classId: string) => {
+    clearMessages();
+    const nextClass = classes.find((item) => item.id === classId);
+    const nextSeatPlans = appData.seatPlansByClass[classId] ?? [];
+    const nextSeatPlanId = nextClass?.lastViewedSeatPlanId ?? nextSeatPlans[0]?.id ?? "";
+
+    setSelectedClassId(classId);
+    setSelectedSeatPlanId(nextSeatPlanId);
+    setAssignmentMode(nextSeatPlans.find((plan) => plan.id === nextSeatPlanId)?.assignmentMode ?? "random");
+    setSelectedSwapSeatIds([]);
+    setSelectionAnnouncement("");
+    setUndoSnapshot(null);
+    updateAppData((current) => ({
+      ...current,
+      preferences: { ...current.preferences, recentClassId: classId },
+    }));
+  };
+
+  const handleSelectSeatPlan = (seatPlanId: string) => {
+    if (!selectedClass) {
+      return;
+    }
+
+    const nextSeatPlan = seatPlans.find((seatPlan) => seatPlan.id === seatPlanId);
+    setSelectedSeatPlanId(seatPlanId);
+    setAssignmentMode(nextSeatPlan?.assignmentMode ?? "random");
+    setSelectedSwapSeatIds([]);
+    setSelectionAnnouncement("");
+    setUndoSnapshot(null);
+    updateAppData((current) => ({
+      ...current,
+      classes: current.classes.map((item) =>
+        item.id === selectedClass.id
+          ? { ...item, lastViewedSeatPlanId: seatPlanId, updatedAt: new Date().toISOString() }
+          : item,
+      ),
+    }));
+  };
+
+  const updateSelectedSeatPlan = (
+    updater: (seatPlan: SeatPlanRecord) => SeatPlanRecord,
+    successMessage: string,
+    invalidateUndo = true,
+  ) => {
+    if (!selectedClass || !selectedSeatPlan) {
+      return;
+    }
+
+    const now = new Date().toISOString();
+    updateAppData((current) => ({
+      ...current,
+      seatPlansByClass: {
+        ...current.seatPlansByClass,
+        [selectedClass.id]: (current.seatPlansByClass[selectedClass.id] ?? []).map((seatPlan) =>
+          seatPlan.id === selectedSeatPlan.id ? updater({ ...seatPlan, updatedAt: now }) : seatPlan,
+        ),
+      },
+      classes: current.classes.map((item) =>
+        item.id === selectedClass.id
+          ? { ...item, lastViewedSeatPlanId: selectedSeatPlan.id, updatedAt: now }
+          : item,
+      ),
+    }));
+
+    if (invalidateUndo) {
+      setUndoSnapshot(null);
+    }
+    setStatusMessage(successMessage);
+  };
+
   const handleStudentSubmit = () => {
     if (!selectedClass) {
       return;
@@ -588,25 +488,18 @@ export function ManageApp() {
     }
 
     const now = new Date().toISOString();
-
     updateAppData((current) => {
       const currentStudents = current.studentsByClass[selectedClass.id] ?? [];
-
       const nextStudents = editingStudentId
         ? currentStudents.map((student) =>
             student.id === editingStudentId
-              ? {
-                  ...student,
-                  name: studentDraft.name.trim(),
-                  gender: studentDraft.gender,
-                  updatedAt: now,
-                }
+              ? { ...student, name: studentDraft.name.trim(), gender: studentDraft.gender, updatedAt: now }
               : student,
           )
         : [
             ...currentStudents,
             {
-              id: createLocalId("student"),
+              id: createUniqueStudentId(new Set(currentStudents.map((student) => student.id))),
               name: studentDraft.name.trim(),
               gender: studentDraft.gender,
               createdAt: now,
@@ -616,10 +509,7 @@ export function ManageApp() {
 
       return {
         ...current,
-        studentsByClass: {
-          ...current.studentsByClass,
-          [selectedClass.id]: nextStudents,
-        },
+        studentsByClass: { ...current.studentsByClass, [selectedClass.id]: nextStudents },
       };
     });
 
@@ -628,13 +518,59 @@ export function ManageApp() {
     setStatusMessage(t("saveSuccessful"));
   };
 
+  const handleBulkStudentImport = () => {
+    if (!selectedClass) {
+      return;
+    }
+
+    const parsed = parseStudentImport(studentImportText);
+    setStudentImportErrors(parsed.errors);
+    setStudentImportWarning("");
+    clearMessages();
+
+    if (parsed.valid.length === 0) {
+      setErrorMessage(t("importNoValidStudents"));
+      return;
+    }
+
+    const importedNames = parsed.valid.map((student) => student.name);
+    const duplicateNames = importedNames.filter(
+      (name, index) =>
+        importedNames.indexOf(name) !== index || students.some((student) => student.name === name),
+    );
+    const now = new Date().toISOString();
+
+    updateAppData((current) => {
+      const currentStudents = current.studentsByClass[selectedClass.id] ?? [];
+      const ids = new Set(currentStudents.map((student) => student.id));
+      const importedStudents = parsed.valid.map((student) => ({
+        id: createUniqueStudentId(ids),
+        name: student.name,
+        gender: student.gender,
+        createdAt: now,
+        updatedAt: now,
+      }));
+
+      return {
+        ...current,
+        studentsByClass: {
+          ...current.studentsByClass,
+          [selectedClass.id]: [...currentStudents, ...importedStudents],
+        },
+      };
+    });
+
+    setStudentImportText("");
+    setStatusMessage(`${parsed.valid.length}${t("importSuccessCount")}`);
+    if (duplicateNames.length > 0) {
+      setStudentImportWarning(`${t("duplicateNameWarning")}: ${[...new Set(duplicateNames)].join(", ")}`);
+    }
+  };
+
   const handleEditStudent = (student: StudentRecord) => {
     clearMessages();
     setEditingStudentId(student.id);
-    setStudentDraft({
-      name: student.name,
-      gender: student.gender,
-    });
+    setStudentDraft({ name: student.name, gender: student.gender });
   };
 
   const handleDeleteStudent = (student: StudentRecord) => {
@@ -644,47 +580,7 @@ export function ManageApp() {
 
     clearMessages();
     rememberDialogTrigger();
-    setPendingConfirm({
-      kind: "delete",
-      classId: selectedClass.id,
-      className: selectedClass.name,
-      student,
-    });
-  };
-
-  const closePendingConfirm = (fallback?: HTMLElement | null) => {
-    setPendingConfirm(null);
-    restoreDialogTriggerFocus(fallback);
-  };
-
-  const confirmPendingAction = () => {
-    if (!pendingConfirm) {
-      return;
-    }
-
-    if (pendingConfirm.kind === "restore") {
-      const restoredData = buildRestoredAppData(pendingConfirm.backup);
-
-      setAppData(restoredData);
-      applyDerivedSelection(restoredData);
-
-      if (restoredData.preferences.language !== language) {
-        setLanguage(restoredData.preferences.language);
-      }
-
-      setStatusMessage(t("restoreSaved"));
-    } else {
-      updateAppData((current) =>
-        removeStudentFromClass(current, pendingConfirm.classId, pendingConfirm.student.id),
-      );
-
-      if (editingStudentId === pendingConfirm.student.id) {
-        setStudentDraft(DEFAULT_STUDENT_DRAFT);
-        setEditingStudentId(null);
-      }
-    }
-
-    closePendingConfirm(studentNameInputRef.current);
+    setPendingConfirm({ kind: "delete-student", classroom: selectedClass, student });
   };
 
   const handleCreateSeatPlan = () => {
@@ -693,12 +589,10 @@ export function ManageApp() {
     }
 
     clearMessages();
-
     if (!seatPlanTitle.trim()) {
       setErrorMessage(t("seatPlanTitle"));
       return;
     }
-
     if (students.length > getSeatCapacity(selectedClass.layoutTemplate)) {
       setErrorMessage(t("seatCapacityError"));
       return;
@@ -724,17 +618,15 @@ export function ManageApp() {
       },
       classes: current.classes.map((item) =>
         item.id === selectedClass.id
-          ? {
-              ...item,
-              lastViewedSeatPlanId: seatPlanId,
-              updatedAt: now,
-            }
+          ? { ...item, lastViewedSeatPlanId: seatPlanId, updatedAt: now }
           : item,
       ),
     }));
-
     setSelectedSeatPlanId(seatPlanId);
     setSeatPlanTitle("");
+    setSelectedSwapSeatIds([]);
+    setSelectionAnnouncement("");
+    setUndoSnapshot(null);
     setStatusMessage(t("saveSuccessful"));
   };
 
@@ -744,24 +636,45 @@ export function ManageApp() {
     }
 
     clearMessages();
-
-    const layoutTemplate = selectedSeatPlan.layoutTemplate;
-
-    if (students.length > getSeatCapacity(layoutTemplate)) {
+    if (students.length > getSeatCapacity(selectedSeatPlan.layoutTemplate)) {
       setErrorMessage(t("seatCapacityError"));
+      return;
+    }
+
+    setUndoSnapshot({
+      seatPlanId: selectedSeatPlan.id,
+      seats: selectedSeatPlan.seats,
+      assignmentMode: selectedSeatPlan.assignmentMode,
+    });
+    updateSelectedSeatPlan(
+      (seatPlan) => ({
+        ...seatPlan,
+        assignmentMode,
+        seats: generateSeatAssignments(students, seatPlan.layoutTemplate, assignmentMode),
+      }),
+      t("seatPlanUpdated"),
+      false,
+    );
+    setSelectedSwapSeatIds([]);
+    setSelectionAnnouncement("");
+  };
+
+  const handleUndoRerandomize = () => {
+    if (!undoSnapshot || undoSnapshot.seatPlanId !== selectedSeatPlan?.id) {
       return;
     }
 
     updateSelectedSeatPlan(
       (seatPlan) => ({
         ...seatPlan,
-        assignmentMode,
-        seats: generateSeatAssignments(students, layoutTemplate, assignmentMode),
+        assignmentMode: undoSnapshot.assignmentMode,
+        seats: undoSnapshot.seats,
       }),
-      t("seatPlanUpdated"),
+      t("undoCompleted"),
+      false,
     );
-    setSelectedSwapSeatIds([]);
-    setSelectionAnnouncement("");
+    setAssignmentMode(undoSnapshot.assignmentMode);
+    setUndoSnapshot(null);
   };
 
   const handleToggleSeatSelection = (seatId: string) => {
@@ -770,35 +683,23 @@ export function ManageApp() {
     }
 
     const seat = selectedSeatPlan.seats.find((item) => item.seatId === seatId);
-
     if (!seat) {
       return;
     }
 
     setSelectedSwapSeatIds((current) => {
-      const nextSelection = current.includes(seatId)
+      const next = current.includes(seatId)
         ? current.filter((item) => item !== seatId)
         : current.length === 2
           ? [seatId]
           : [...current, seatId];
-
-      const seatLabel = formatSeatDescription(seat, language, t("emptySeat"));
-
-      if (current.includes(seatId)) {
-        setSelectionAnnouncement(
-          language === "ko"
-            ? `${seatLabel} 선택을 해제했습니다. 현재 ${nextSelection.length}개가 선택되었습니다.`
-            : `Deselected ${seatLabel}. ${nextSelection.length} seats selected.`,
-        );
-      } else {
-        setSelectionAnnouncement(
-          language === "ko"
-            ? `${seatLabel}를 선택했습니다. 현재 ${nextSelection.length}개가 선택되었습니다.`
-            : `Selected ${seatLabel}. ${nextSelection.length} seats selected.`,
-        );
-      }
-
-      return nextSelection;
+      const seatLabel = `${seat.row}-${seat.pair} ${seat.side === "left" ? "L" : "R"}`;
+      setSelectionAnnouncement(
+        language === "ko"
+          ? `${seatLabel} 좌석을 ${current.includes(seatId) ? "해제" : "선택"}했습니다. 현재 ${next.length}개 선택됨.`
+          : `${current.includes(seatId) ? "Deselected" : "Selected"} seat ${seatLabel}. ${next.length} selected.`,
+      );
+      return next;
     });
   };
 
@@ -808,12 +709,9 @@ export function ManageApp() {
       return;
     }
 
-    clearMessages();
-
     const [firstSeatId, secondSeatId] = selectedSwapSeatIds;
     const firstSeat = selectedSeatPlan.seats.find((seat) => seat.seatId === firstSeatId);
     const secondSeat = selectedSeatPlan.seats.find((seat) => seat.seatId === secondSeatId);
-
     if (!firstSeat || !secondSeat) {
       setErrorMessage(t("swapSelectionError"));
       return;
@@ -824,33 +722,235 @@ export function ManageApp() {
         ...seatPlan,
         seats: seatPlan.seats.map((seat) => {
           if (seat.seatId === firstSeatId) {
-            return {
-              ...seat,
-              studentId: secondSeat.studentId,
-              studentName: secondSeat.studentName,
-              gender: secondSeat.gender,
-            };
+            return { ...seat, studentId: secondSeat.studentId, studentName: secondSeat.studentName, gender: secondSeat.gender };
           }
-
           if (seat.seatId === secondSeatId) {
-            return {
-              ...seat,
-              studentId: firstSeat.studentId,
-              studentName: firstSeat.studentName,
-              gender: firstSeat.gender,
-            };
+            return { ...seat, studentId: firstSeat.studentId, studentName: firstSeat.studentName, gender: firstSeat.gender };
           }
-
           return seat;
         }),
       }),
       t("swapCompleted"),
     );
     setSelectedSwapSeatIds([]);
-    setSelectionAnnouncement(
-      language === "ko" ? "선택한 두 좌석을 바꿨습니다." : "Swapped the two selected seats.",
-    );
+    setSelectionAnnouncement(language === "ko" ? "선택한 두 좌석을 바꿨습니다." : "Swapped the two selected seats.");
   };
+
+  const handleDeleteClass = (classroom: ClassroomRecord) => {
+    clearMessages();
+    rememberDialogTrigger();
+    setPendingConfirm({ kind: "delete-class", classroom });
+  };
+
+  const handleDeleteSeatPlan = (seatPlan: SeatPlanRecord) => {
+    if (!selectedClass) {
+      return;
+    }
+
+    clearMessages();
+    rememberDialogTrigger();
+    setPendingConfirm({ kind: "delete-seat-plan", classroom: selectedClass, seatPlan });
+  };
+
+  const applyIncomingBackup = (backup: CloudBackupEnvelope | PortableBackup, successMessage: string) => {
+    const snapshot = createRecoverySnapshot(appData);
+    if (!snapshot.ok) {
+      setErrorMessage(t("recoverySnapshotFailed"));
+      return false;
+    }
+
+    const restoredData = buildRestoredAppData(backup);
+    setAppData(restoredData);
+    applyDerivedSelection(restoredData);
+    if (restoredData.preferences.language !== language) {
+      setLanguage(restoredData.preferences.language);
+    }
+    setRecoveryAvailable(true);
+    setUndoSnapshot(null);
+    setSelectedSwapSeatIds([]);
+    setSelectionAnnouncement("");
+    setStatusMessage(successMessage);
+    return true;
+  };
+
+  const handleExport = () => {
+    const serialized = JSON.stringify(createPortableBackup(appData), null, 2);
+    const blob = new Blob([serialized], { type: "application/json" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    const dateParts = new Intl.DateTimeFormat("en-US", {
+      timeZone: "Asia/Seoul",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    })
+      .formatToParts(new Date())
+      .reduce<Record<string, string>>((parts, part) => ({ ...parts, [part.type]: part.value }), {});
+    const date = `${dateParts.year}-${dateParts.month}-${dateParts.day}`;
+
+    link.href = url;
+    link.download = `class-random-seat-backup-${date}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleImportFile = async (event: ChangeEvent<HTMLInputElement>) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) {
+      return;
+    }
+
+    clearMessages();
+    try {
+      const backup = parsePortableBackup(await file.text(), language);
+      rememberDialogTrigger();
+      setPendingConfirm({ kind: "portable-import", backup });
+    } catch (error) {
+      if (error instanceof PortableBackupParseError) {
+        setErrorMessage(`${t("importJson")}: ${error.code}`);
+      } else {
+        setErrorMessage(error instanceof Error ? error.message : "Import failed.");
+      }
+    }
+  };
+
+  const handleRecoverPrevious = () => {
+    const recovery = restoreRecoverySnapshot(language);
+    if (!recovery) {
+      setRecoveryAvailable(false);
+      return;
+    }
+
+    const snapshot = createRecoverySnapshot(appData);
+    if (!snapshot.ok) {
+      setErrorMessage(t("recoverySnapshotFailed"));
+      return;
+    }
+
+    const restored = buildRestoredAppData({ schemaVersion: 1, savedAt: new Date().toISOString(), appData: recovery });
+    setAppData(restored);
+    applyDerivedSelection(restored);
+    if (restored.preferences.language !== language) {
+      setLanguage(restored.preferences.language);
+    }
+    setUndoSnapshot(null);
+    setSelectedSwapSeatIds([]);
+    setSelectionAnnouncement("");
+    setRecoveryAvailable(true);
+    setStatusMessage(t("recoveryRestored"));
+  };
+
+  const confirmPendingAction = () => {
+    if (!pendingConfirm) {
+      return;
+    }
+
+    if (pendingConfirm.kind === "cloud-restore") {
+      if (applyIncomingBackup(pendingConfirm.backup, t("restoreSaved"))) {
+        closePendingConfirm();
+      }
+      return;
+    }
+    if (pendingConfirm.kind === "portable-import") {
+      if (applyIncomingBackup(pendingConfirm.backup, t("importSuccess"))) {
+        closePendingConfirm();
+      }
+      return;
+    }
+    if (pendingConfirm.kind === "delete-class") {
+      const nextData = removeClassroom(appData, pendingConfirm.classroom.id);
+      setAppData(nextData);
+      applyDerivedSelection(nextData);
+      setUndoSnapshot(null);
+      setSelectedSwapSeatIds([]);
+      setSelectionAnnouncement("");
+      closePendingConfirm();
+      return;
+    }
+    if (pendingConfirm.kind === "delete-seat-plan") {
+      const nextData = removeSeatPlan(appData, pendingConfirm.classroom.id, pendingConfirm.seatPlan.id);
+      setAppData(nextData);
+      applyDerivedSelection(nextData);
+      setUndoSnapshot(null);
+      setSelectedSwapSeatIds([]);
+      setSelectionAnnouncement("");
+      closePendingConfirm();
+      return;
+    }
+
+    updateAppData((current) =>
+      removeStudentPermanently(current, pendingConfirm.classroom.id, pendingConfirm.student.id),
+    );
+    if (editingStudentId === pendingConfirm.student.id) {
+      setStudentDraft(DEFAULT_STUDENT_DRAFT);
+      setEditingStudentId(null);
+    }
+    closePendingConfirm(studentNameInputRef.current);
+  };
+
+  const confirmation = pendingConfirm
+    ? (() => {
+        if (pendingConfirm.kind === "cloud-restore") {
+          return {
+            title: t("restoreFromCloud"),
+            description: t("restoreConfirm"),
+            confirmLabel: t("restoreFromCloud"),
+            details: (
+              <>
+                <span className={styles.pill}>
+                  {t("lastBackupAt")} {formatDate(pendingConfirm.backup.savedAt, language)}
+                </span>
+                <div className={styles.emptyState}>
+                  {pendingConfirm.backup.appData.classes.length} {t("classPanel")}
+                </div>
+              </>
+            ),
+          };
+        }
+        if (pendingConfirm.kind === "portable-import") {
+          const imported = pendingConfirm.backup.appData;
+          const importedStudents = Object.values(imported.studentsByClass).flat().length;
+          const importedPlans = Object.values(imported.seatPlansByClass).flat().length;
+          return {
+            title: t("importPreview"),
+            description: t("importPreviewBody"),
+            confirmLabel: t("applyImport"),
+            details: (
+              <div className={styles.updateHistoryMeta}>
+                <span className={styles.pill}>{imported.classes.length} {t("classPanel")}</span>
+                <span className={styles.pill}>{importedStudents} {t("students")}</span>
+                <span className={styles.pill}>{importedPlans} {t("seatPlans")}</span>
+              </div>
+            ),
+          };
+        }
+        if (pendingConfirm.kind === "delete-class") {
+          return {
+            title: t("deleteClass"),
+            description: `${pendingConfirm.classroom.name}: ${t("deleteClassConfirm")}`,
+            confirmLabel: t("delete"),
+            details: null,
+          };
+        }
+        if (pendingConfirm.kind === "delete-seat-plan") {
+          return {
+            title: t("deleteSeatPlan"),
+            description: `${pendingConfirm.seatPlan.title}: ${t("deleteSeatPlanConfirm")}`,
+            confirmLabel: t("delete"),
+            details: null,
+          };
+        }
+        return {
+          title: t("delete"),
+          description: `${pendingConfirm.classroom.name} ${pendingConfirm.student.name}: ${t("deleteStudentConfirm")}`,
+          confirmLabel: t("delete"),
+          details: <div className={styles.emptyState}>{pendingConfirm.student.gender === "male" ? t("male") : t("female")}</div>,
+        };
+      })()
+    : null;
+
+  const isSectionVisible = (section: ManageSection) => !isMobileWorkspace || activeSection === section;
 
   if (!localDataReady) {
     return null;
@@ -870,21 +970,22 @@ export function ManageApp() {
             </div>
           </div>
           <div className={styles.heroActions}>
+            <UpdateHistory language={language} />
             <LanguageSwitch
+              labels={{ language: t("language"), korean: t("korean"), english: t("english") }}
               language={language}
               onChange={handleLanguageChange}
-              labels={{ language: t("language"), korean: t("korean"), english: t("english") }}
             />
             <Link className={styles.ghostButton} href="/">
               {t("backHome")}
             </Link>
             {hasFirebaseConfig ? (
               authUser ? (
-                <button className={styles.button} onClick={handleSignOut} type="button">
+                <button className={styles.button} onClick={() => void handleSignOut()} type="button">
                   {t("signOut")}
                 </button>
               ) : (
-                <button className={styles.button} disabled={authLoading} onClick={handleSignIn} type="button">
+                <button className={styles.button} disabled={authLoading} onClick={() => void handleSignIn()} type="button">
                   {t("signIn")}
                 </button>
               )
@@ -892,596 +993,129 @@ export function ManageApp() {
           </div>
         </section>
 
-        <div className={styles.statusStack} aria-live="polite" aria-atomic="true">
-          {statusMessage ? (
-            <div className={clsx(styles.status, styles.statusSuccess)} role="status">
-              {statusMessage}
-            </div>
-          ) : null}
-          {errorMessage ? (
-            <div className={clsx(styles.status, styles.statusError)} role="alert">
-              {errorMessage}
-            </div>
-          ) : null}
+        <div aria-atomic="true" aria-live="polite" className={styles.statusStack}>
+          {statusMessage ? <div className={clsx(styles.status, styles.statusSuccess)} role="status">{statusMessage}</div> : null}
+          {errorMessage ? <div className={clsx(styles.status, styles.statusError)} role="alert">{errorMessage}</div> : null}
         </div>
 
-        <section className={clsx(styles.card, styles.cardInner)}>
-          <div className={styles.cardHeader}>
-            <div>
-              <h2 className={styles.cardTitle}>{t("cloudBackupTitle")}</h2>
-              <p className={styles.muted}>{t("cloudBackupBody")}</p>
-            </div>
-          </div>
-          <div className={styles.fieldGrid}>
-            {hasFirebaseConfig ? (
-              authUser ? (
-                <div className={styles.inlineActions}>
-                  <button className={styles.button} onClick={() => void handleBackupToCloud()} type="button">
-                    {t("backupNow")}
-                  </button>
-                  <button className={styles.ghostButton} onClick={() => void handleRestoreFromCloud()} type="button">
-                    {t("restoreFromCloud")}
-                  </button>
-                </div>
-              ) : (
-                <div className={styles.inlineActions}>
-                  <p className={styles.helper}>{t("backupReady")}</p>
-                  <button className={styles.button} onClick={handleSignIn} type="button">
-                    {t("signIn")}
-                  </button>
-                </div>
-              )
-            ) : (
-              <div className={styles.emptyState}>{t("backupUnavailable")}</div>
-            )}
-            <div className={styles.gridStats}>
-              <StatCard
-                label={t("lastBackupAt")}
-                value={appData.preferences.lastBackupAt ? formatDate(appData.preferences.lastBackupAt, language) : "-"}
-              />
-              <StatCard
-                label={t("lastRestoreAt")}
-                value={appData.preferences.lastRestoreAt ? formatDate(appData.preferences.lastRestoreAt, language) : "-"}
-              />
-              <StatCard label={t("classPanel")} value={`${classes.length}`} />
-            </div>
-          </div>
-        </section>
+        <ManageSectionNav activeSection={activeSection} onChange={setActiveSection} t={t} />
 
         <div className={styles.layout}>
           <aside className={styles.sidebar}>
-            <section className={clsx(styles.card, styles.cardInner)}>
-              <div className={styles.cardHeader}>
-                <div>
-                  <h2 className={styles.cardTitle}>{t("classPanel")}</h2>
-                  <p className={styles.muted}>{t("manageClassHint")}</p>
-                </div>
-                <button className={styles.button} onClick={openCreateClassDialog} type="button">
-                  {t("createClass")}
-                </button>
-              </div>
-              {classes.length === 0 ? <div className={styles.emptyState}>{t("emptyClasses")}</div> : null}
-              <div className={styles.list}>
-                {classes.map((classroom) => (
-                  <button
-                    key={classroom.id}
-                    className={clsx(
-                      styles.planItem,
-                      selectedClassId === classroom.id && styles.planItemActive,
-                    )}
-                    aria-pressed={selectedClassId === classroom.id}
-                    onClick={() => handleSelectClass(classroom.id)}
-                    type="button"
-                  >
-                    <div className={styles.itemHead}>
-                      <span className={styles.itemTitle}>{classroom.name}</span>
-                      <span className={styles.pill}>{getSeatCapacity(classroom.layoutTemplate)}</span>
-                    </div>
-                    <div className={styles.itemMeta}>
-                      {classroom.layoutTemplate.rows} {t("rows")} /{" "}
-                      {classroom.layoutTemplate.pairsPerRow} {t("pairsPerRow")}
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </section>
-
-            <section className={clsx(styles.card, styles.cardInner)}>
-              <div className={styles.cardHeader}>
-                <div>
-                  <h2 className={styles.cardTitle}>{t("students")}</h2>
-                  <p className={styles.muted}>{selectedClass ? selectedClass.name : t("noClassSelected")}</p>
-                </div>
-              </div>
-              {!selectedClass ? (
-                <div className={styles.emptyState}>{t("noClassSelected")}</div>
-              ) : (
-                <div className={styles.fieldGrid}>
-                  <div className={styles.fieldRow}>
-                    <div className={styles.field}>
-                      <label className={styles.label} htmlFor="student-name-manage">
-                        {t("studentName")}
-                      </label>
-                      <input
-                        className={styles.input}
-                        id="student-name-manage"
-                        ref={studentNameInputRef}
-                        onChange={(event) =>
-                          setStudentDraft((current) => ({ ...current, name: event.target.value }))
-                        }
-                        value={studentDraft.name}
-                      />
-                    </div>
-                    <div className={styles.field}>
-                      <span className={styles.label}>{t("gender")}</span>
-                      <div className={styles.toggleGroup}>
-                        {(["male", "female"] as Gender[]).map((gender) => (
-                          <button
-                            key={gender}
-                            className={clsx(
-                              styles.chipButton,
-                              studentDraft.gender === gender && styles.chipButtonActive,
-                            )}
-                            aria-pressed={studentDraft.gender === gender}
-                            onClick={() => setStudentDraft((current) => ({ ...current, gender }))}
-                            type="button"
-                          >
-                            {gender === "male" ? t("male") : t("female")}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-                  <div className={styles.inlineActions}>
-                    <button className={styles.button} onClick={handleStudentSubmit} type="button">
-                      {editingStudentId ? t("editStudent") : t("addStudent")}
-                    </button>
-                    {editingStudentId ? (
-                      <button
-                        className={styles.ghostButton}
-                        onClick={() => {
-                          setEditingStudentId(null);
-                          setStudentDraft(DEFAULT_STUDENT_DRAFT);
-                        }}
-                        type="button"
-                      >
-                        {t("cancel")}
-                      </button>
-                    ) : null}
-                  </div>
-                  <div className={styles.gridStats}>
-                    <StatCard label={t("students")} value={students.length.toString()} />
-                    <StatCard label={t("male")} value={studentGenderCounts.male.toString()} />
-                    <StatCard label={t("female")} value={studentGenderCounts.female.toString()} />
-                  </div>
-                  {students.length === 0 ? (
-                    <div className={styles.emptyState}>{t("emptyStudents")}</div>
-                  ) : (
-                    <div className={styles.list}>
-                      {students.map((student) => (
-                        <div className={styles.studentItem} key={student.id}>
-                          <div className={styles.itemHead}>
-                            <span className={styles.itemTitle}>{student.name}</span>
-                            <div className={styles.studentMeta}>
-                              <span
-                                className={clsx(
-                                  styles.genderDot,
-                                  student.gender === "male"
-                                    ? styles.genderDotMale
-                                    : styles.genderDotFemale,
-                                )}
-                              />
-                              {student.gender === "male" ? t("male") : t("female")}
-                            </div>
-                          </div>
-                          <div className={styles.studentActions}>
-                            <button className={styles.ghostButton} onClick={() => handleEditStudent(student)} type="button">
-                              {t("editStudent")}
-                            </button>
-                            <button className={styles.ghostButton} onClick={() => handleDeleteStudent(student)} type="button">
-                              {t("delete")}
-                            </button>
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>
+            {isSectionVisible("classes") ? (
+              <ClassPanel
+                classes={classes}
+                onCreateClass={openCreateClassDialog}
+                onDeleteClass={handleDeleteClass}
+                onSelectClass={handleSelectClass}
+                selectedClassId={selectedClassId}
+                t={t}
+              />
+            ) : null}
+            {isSectionVisible("students") ? (
+              <StudentPanel
+                editingStudentId={editingStudentId}
+                importErrors={studentImportErrors}
+                importText={studentImportText}
+                importWarning={studentImportWarning}
+                onDeleteStudent={handleDeleteStudent}
+                onEditStudent={handleEditStudent}
+                onImport={handleBulkStudentImport}
+                onImportTextChange={setStudentImportText}
+                onSearchChange={setStudentSearchQuery}
+                onStopEditing={() => {
+                  setEditingStudentId(null);
+                  setStudentDraft(DEFAULT_STUDENT_DRAFT);
+                }}
+                onStudentDraftChange={setStudentDraft}
+                onStudentSubmit={handleStudentSubmit}
+                searchQuery={studentSearchQuery}
+                selectedClass={selectedClass}
+                studentDraft={studentDraft}
+                studentNameInputRef={studentNameInputRef}
+                students={students}
+                t={t}
+              />
+            ) : null}
           </aside>
-
           <section className={styles.main}>
-            <section className={clsx(styles.card, styles.cardInner)}>
-              <div className={styles.cardHeader}>
-                <div>
-                  <h2 className={styles.cardTitle}>{t("seatPlans")}</h2>
-                  <p className={styles.muted}>{selectedClass ? selectedClass.name : t("noClassSelected")}</p>
-                </div>
-                {selectedClass ? (
-                  <button className={styles.ghostButton} onClick={openEditClassDialog} type="button">
-                    {t("updateLayout")}
-                  </button>
-                ) : null}
-              </div>
-
-              {!selectedClass ? (
-                <div className={styles.emptyState}>{t("noClassSelected")}</div>
-              ) : (
-                <div className={styles.mainGrid}>
-                  <div className={styles.fieldRow}>
-                    <div className={styles.field}>
-                      <label className={styles.label} htmlFor="seat-plan-title-manage">
-                        {t("seatPlanTitle")}
-                      </label>
-                      <input
-                        className={styles.input}
-                        id="seat-plan-title-manage"
-                        onChange={(event) => setSeatPlanTitle(event.target.value)}
-                        placeholder={t("seatPlanHint")}
-                        value={seatPlanTitle}
-                      />
-                    </div>
-                    <div className={styles.field}>
-                      <span className={styles.label}>{t("assignmentMode")}</span>
-                      <div className={styles.toggleGroup}>
-                        {([
-                          ["random", t("assignmentRandom")],
-                          ["mixed_pairs_preferred", t("assignmentMixed")],
-                        ] as [SeatAssignmentMode, string][]).map(([mode, label]) => (
-                          <button
-                            key={mode}
-                            className={clsx(
-                              styles.tabButton,
-                              assignmentMode === mode && styles.tabButtonActive,
-                            )}
-                            aria-pressed={assignmentMode === mode}
-                            onClick={() => setAssignmentMode(mode)}
-                            type="button"
-                          >
-                            {label}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className={styles.inlineActions}>
-                    <button className={styles.button} disabled={students.length === 0} onClick={handleCreateSeatPlan} type="button">
-                      {t("createSeatPlan")}
-                    </button>
-                    <button
-                      className={styles.ghostButton}
-                      disabled={!selectedSeatPlan || students.length === 0}
-                      onClick={handleRerandomizeSeatPlan}
-                      type="button"
-                    >
-                      {t("rerandomizeSeatPlan")}
-                    </button>
-                    <button
-                      className={styles.ghostButton}
-                      disabled={selectedSwapSeatIds.length !== 2}
-                      onClick={handleSwapSelectedSeats}
-                      type="button"
-                    >
-                      {t("swapSelectedSeats")}
-                    </button>
-                    {selectedSwapSeatIds.length > 0 ? (
-                      <button
-                        className={styles.ghostButton}
-                        onClick={() => {
-                          setSelectedSwapSeatIds([]);
-                          setSelectionAnnouncement(
-                            language === "ko" ? "좌석 선택을 초기화했습니다." : "Cleared seat selection.",
-                          );
-                        }}
-                        type="button"
-                      >
-                        {t("clearSelection")}
-                      </button>
-                    ) : null}
-                    <span className={styles.pill}>
-                      {t("totalSeats")} {getSeatCapacity(currentLayout)}
-                    </span>
-                  </div>
-
-                  {seatPlans.length === 0 ? (
-                    <div className={styles.emptyState}>{t("emptySeatPlans")}</div>
-                  ) : (
-                    <div className={styles.list}>
-                      {seatPlans.map((seatPlan) => (
-                        <button
-                          key={seatPlan.id}
-                          className={clsx(
-                            styles.planItem,
-                            selectedSeatPlanId === seatPlan.id && styles.planItemActive,
-                          )}
-                          aria-pressed={selectedSeatPlanId === seatPlan.id}
-                          onClick={() => handleSelectSeatPlan(seatPlan.id)}
-                          type="button"
-                        >
-                          <div className={styles.itemHead}>
-                            <span className={styles.itemTitle}>{seatPlan.title}</span>
-                            <span className={styles.pill}>
-                              {seatPlan.assignmentMode === "mixed_pairs_preferred"
-                                ? t("assignmentMixed")
-                                : t("assignmentRandom")}
-                            </span>
-                          </div>
-                          <div className={styles.itemMeta}>
-                            {t("generatedAt")} {formatDate(seatPlan.createdAt, language)}
-                          </div>
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  <div className={styles.layoutPreview}>
-                    <div className={styles.itemHead}>
-                      <div>
-                        <h3 className={styles.cardTitle}>{t("seatPreviewTitle")}</h3>
-                        <p className={styles.muted}>{t("seatMapLegend")}</p>
-                      </div>
-                    </div>
-                    {selectedSeatPlan ? (
-                      <div className={styles.selectionStrip}>
-                        <p className={styles.helper}>{t("swapHint")}</p>
-                        <div
-                          className={styles.srOnly}
-                          aria-live="polite"
-                          aria-atomic="true"
-                          data-testid="seat-selection-announcement"
-                        >
-                          {selectionAnnouncement}
-                        </div>
-                        {selectedSwapSeats.length > 0 ? (
-                          <div className={styles.selectionChips}>
-                            <span className={styles.pill}>{t("selectedStudents")}</span>
-                            {selectedSwapSeats.map((seat) => (
-                              <span className={styles.pill} key={seat.seatId}>
-                                {seat.studentName ?? `${t("emptySeat")} ${seat.row}-${seat.pair} ${seat.side === "left" ? "L" : "R"}`}
-                              </span>
-                            ))}
-                          </div>
-                        ) : null}
-                      </div>
-                    ) : null}
-                    <SeatGrid
-                      getSeatAriaLabel={({ position, assigned, isSelected, emptyLabel }) =>
-                        [
-                          formatSeatDescription(
-                            {
-                              row: position.row,
-                              pair: position.pair,
-                              side: position.side,
-                              studentName: assigned?.studentName ?? null,
-                            },
-                            language,
-                            emptyLabel,
-                          ),
-                          isSelected
-                            ? language === "ko"
-                              ? "선택됨"
-                              : "Selected"
-                            : null,
-                        ]
-                          .filter(Boolean)
-                          .join(". ")
-                      }
-                      emptyLabel={t("emptySeat")}
-                      onSeatClick={selectedSeatPlan ? handleToggleSeatSelection : undefined}
-                      selectedSeatIds={selectedSwapSeatIds}
-                      seats={selectedSeatPlan?.seats}
-                      layout={currentLayout}
-                    />
-                  </div>
-                </div>
-              )}
-            </section>
+            {isSectionVisible("seatPlans") ? (
+              <SeatPlanPanel
+                assignmentMode={assignmentMode}
+                canUndo={undoSnapshot?.seatPlanId === selectedSeatPlan?.id}
+                currentLayout={currentLayout}
+                language={language}
+                onAssignmentModeChange={setAssignmentMode}
+                onClearSelection={() => {
+                  setSelectedSwapSeatIds([]);
+                  setSelectionAnnouncement(language === "ko" ? "좌석 선택을 초기화했습니다." : "Cleared seat selection.");
+                }}
+                onCreateSeatPlan={handleCreateSeatPlan}
+                onDeleteSeatPlan={handleDeleteSeatPlan}
+                onEditClass={openEditClassDialog}
+                onRerandomize={handleRerandomizeSeatPlan}
+                onSelectSeatPlan={handleSelectSeatPlan}
+                onSwapSelectedSeats={handleSwapSelectedSeats}
+                onToggleSeatSelection={handleToggleSeatSelection}
+                onUndo={handleUndoRerandomize}
+                seatPlanTitle={seatPlanTitle}
+                seatPlans={seatPlans}
+                selectedClass={selectedClass}
+                selectedSeatPlan={selectedSeatPlan}
+                selectedSeatPlanId={selectedSeatPlanId}
+                selectedSwapSeatIds={selectedSwapSeatIds}
+                selectedSwapSeats={selectedSwapSeats}
+                selectionAnnouncement={selectionAnnouncement}
+                setSeatPlanTitle={setSeatPlanTitle}
+                students={students}
+                t={t}
+              />
+            ) : null}
           </section>
         </div>
+
+        {isSectionVisible("backup") ? (
+          <BackupPanel
+            authLoading={authLoading}
+            classCount={classes.length}
+            formatDate={(value) => formatDate(value, language)}
+            hasFirebaseConfig={hasFirebaseConfig}
+            lastBackupAt={appData.preferences.lastBackupAt}
+            lastRestoreAt={appData.preferences.lastRestoreAt}
+            onBackupToCloud={() => void handleBackupToCloud()}
+            onExport={handleExport}
+            onImportFile={(event) => void handleImportFile(event)}
+            onRecoverPrevious={handleRecoverPrevious}
+            onRestoreFromCloud={() => void handleRestoreFromCloud()}
+            onSignIn={() => void handleSignIn()}
+            recoveryAvailable={recoveryAvailable}
+            signedIn={Boolean(authUser)}
+            t={t}
+          />
+        ) : null}
       </div>
 
       {classDialogOpen ? (
-        <div className={styles.dialogBackdrop}>
-          <div
-            className={styles.dialog}
-            aria-describedby="class-dialog-description"
-            aria-labelledby="class-dialog-title"
-            aria-modal="true"
-            ref={classDialogRef}
-            role="dialog"
-          >
-            <div className={styles.cardHeader}>
-              <div>
-                <h2 className={styles.cardTitle} id="class-dialog-title">
-                  {classDialogMode === "create" ? t("createClass") : t("editClass")}
-                </h2>
-                <p className={styles.muted} id="class-dialog-description">
-                  {t("layoutSettings")}
-                </p>
-              </div>
-              <button className={styles.ghostButton} onClick={closeClassDialog} type="button">
-                {t("cancel")}
-              </button>
-            </div>
-
-            <div className={styles.fieldGrid}>
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="class-name-manage">
-                  {t("className")}
-                </label>
-                <input
-                  className={styles.input}
-                  id="class-name-manage"
-                  onChange={(event) =>
-                    setClassDraft((current) => ({ ...current, name: event.target.value }))
-                  }
-                  value={classDraft.name}
-                />
-              </div>
-
-              <div className={styles.field}>
-                <label className={styles.label} htmlFor="class-memo-manage">
-                  {t("classMemo")}
-                </label>
-                <textarea
-                  className={styles.textarea}
-                  id="class-memo-manage"
-                  onChange={(event) =>
-                    setClassDraft((current) => ({ ...current, memo: event.target.value }))
-                  }
-                  value={classDraft.memo}
-                />
-              </div>
-
-              <div className={styles.fieldGrid}>
-                <div className={styles.field}>
-                  <span className={styles.label}>{t("rows")}</span>
-                  <div className={styles.toggleGroup}>
-                    {[1, 2, 3, 4, 5].map((rowCount) => (
-                      <button
-                        key={rowCount}
-                        className={clsx(
-                          styles.chipButton,
-                          classDraft.layoutTemplate.rows === rowCount && styles.chipButtonActive,
-                        )}
-                        aria-pressed={classDraft.layoutTemplate.rows === rowCount}
-                        onClick={() =>
-                          setClassDraft((current) => ({
-                            ...current,
-                            layoutTemplate: { ...current.layoutTemplate, rows: rowCount },
-                          }))
-                        }
-                        type="button"
-                      >
-                        {rowCount}
-                      </button>
-                    ))}
-                  </div>
-                  <p className={styles.helper}>{t("rowsHelper")}</p>
-                </div>
-
-                <div className={styles.field}>
-                  <span className={styles.label}>{t("pairsPerRow")}</span>
-                  <div className={styles.toggleGroup}>
-                    {[1, 2, 3].map((pairs) => (
-                      <button
-                        key={pairs}
-                        className={clsx(
-                          styles.chipButton,
-                          classDraft.layoutTemplate.pairsPerRow === pairs &&
-                            styles.chipButtonActive,
-                        )}
-                        aria-pressed={classDraft.layoutTemplate.pairsPerRow === pairs}
-                        onClick={() =>
-                          setClassDraft((current) => ({
-                            ...current,
-                            layoutTemplate: { ...current.layoutTemplate, pairsPerRow: pairs },
-                          }))
-                        }
-                        type="button"
-                      >
-                        {pairs}
-                      </button>
-                    ))}
-                  </div>
-                  <p className={styles.helper}>{t("pairsHelper")}</p>
-                </div>
-              </div>
-
-              <div className={styles.gridStats}>
-                <StatCard label={t("rows")} value={`${classDraft.layoutTemplate.rows}`} />
-                <StatCard
-                  label={t("pairsPerRow")}
-                  value={`${classDraft.layoutTemplate.pairsPerRow}`}
-                />
-                <StatCard
-                  label={t("totalSeats")}
-                  value={`${getSeatCapacity(classDraft.layoutTemplate)}`}
-                />
-              </div>
-
-              <div className={styles.layoutPreview}>
-                <div className={styles.itemHead}>
-                  <div>
-                    <h3 className={styles.cardTitle}>{t("livePreview")}</h3>
-                    <p className={styles.muted}>{t("seatMapLegend")}</p>
-                  </div>
-                </div>
-                <SeatGrid emptyLabel={t("emptySeat")} layout={classDraft.layoutTemplate} />
-              </div>
-
-              <div className={styles.inlineActions}>
-                <button className={styles.button} onClick={handleSaveClass} type="button">
-                  {t("save")}
-                </button>
-                <button className={styles.ghostButton} onClick={closeClassDialog} type="button">
-                  {t("cancel")}
-                </button>
-              </div>
-            </div>
-          </div>
-        </div>
+        <ClassDialog
+          draft={classDraft}
+          mode={classDialogMode}
+          onClose={closeClassDialog}
+          onDraftChange={setClassDraft}
+          onSave={handleSaveClass}
+          t={t}
+        />
       ) : null}
-
-      {pendingConfirm ? (
-        <div className={styles.dialogBackdrop} onClick={() => closePendingConfirm()}>
-          <div
-            className={styles.dialog}
-            aria-describedby="confirm-dialog-description"
-            aria-labelledby="confirm-dialog-title"
-            aria-modal="true"
-            onClick={(event) => event.stopPropagation()}
-            ref={confirmDialogRef}
-            role="dialog"
-          >
-            <div className={styles.cardHeader}>
-              <div>
-                <h2 className={styles.cardTitle} id="confirm-dialog-title">
-                  {pendingConfirm.kind === "restore" ? t("restoreFromCloud") : t("delete")}
-                </h2>
-                <p className={styles.muted} id="confirm-dialog-description">
-                  {pendingConfirm.kind === "restore"
-                    ? t("restoreConfirm")
-                    : language === "ko"
-                      ? `${pendingConfirm.className}에서 ${pendingConfirm.student.name} 학생을 삭제할까요?`
-                      : `Delete ${pendingConfirm.student.name} from ${pendingConfirm.className}?`}
-                </p>
-              </div>
-            </div>
-
-            {pendingConfirm.kind === "restore" ? (
-              <div className={styles.fieldGrid}>
-                <div className={styles.pill}>
-                  {t("lastBackupAt")} {formatDate(pendingConfirm.backup.savedAt, language)}
-                </div>
-                <div className={styles.emptyState}>
-                  {pendingConfirm.backup.appData.classes.length} {t("classPanel")} /{" "}
-                  {pendingConfirm.backup.appData.preferences.language === "ko" ? t("korean") : t("english")}
-                </div>
-              </div>
-            ) : (
-              <div className={styles.emptyState}>
-                {pendingConfirm.student.gender === "male" ? t("male") : t("female")}
-              </div>
-            )}
-
-            <div className={styles.inlineActions}>
-              <button
-                className={styles.ghostButton}
-                onClick={() => closePendingConfirm()}
-                ref={confirmCancelRef}
-                type="button"
-              >
-                {t("cancel")}
-              </button>
-              <button className={styles.button} onClick={confirmPendingAction} type="button">
-                {pendingConfirm.kind === "restore" ? t("restoreFromCloud") : t("delete")}
-              </button>
-            </div>
-          </div>
-        </div>
+      {confirmation ? (
+        <ConfirmationDialog
+          confirmLabel={confirmation.confirmLabel}
+          description={confirmation.description}
+          onClose={() => closePendingConfirm()}
+          onConfirm={confirmPendingAction}
+          t={t}
+          title={confirmation.title}
+        >
+          {confirmation.details}
+        </ConfirmationDialog>
       ) : null}
     </main>
   );
