@@ -5,7 +5,12 @@ import { CloudBackupEnvelope, ClassroomRecord, StudentRecord } from "@/lib/types
 
 import {
   buildRestoredAppData,
+  createRecoverySnapshot,
+  removeClassroom,
+  removeSeatPlan,
+  removeStudentPermanently,
   removeStudentFromClass,
+  restoreRecoverySnapshot,
   resolveDialogFocusTarget,
 } from "./manage-app-actions";
 
@@ -38,6 +43,7 @@ function createStudent(overrides: Partial<StudentRecord> = {}): StudentRecord {
 describe("manage-app-actions", () => {
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   it("adds a fresh restore timestamp when applying a cloud backup", () => {
@@ -103,6 +109,150 @@ describe("manage-app-actions", () => {
         "class-beta": [createStudent({ id: "student-beta", name: "Lee" })],
       },
     });
+  });
+
+  it("permanently removes a student and anonymizes every historical assignment", () => {
+    const appData = {
+      ...createEmptyAppData("ko"),
+      classes: [createClassroom()],
+      studentsByClass: {
+        "class-alpha": [createStudent()],
+      },
+      seatPlansByClass: {
+        "class-alpha": [
+          {
+            id: "seatplan-first",
+            title: "First plan",
+            assignmentMode: "random" as const,
+            layoutTemplate: { rows: 1, pairsPerRow: 1 },
+            seats: [
+              {
+                seatId: "seat-1",
+                row: 0,
+                pair: 0,
+                side: "left" as const,
+                studentId: "student-alpha",
+                studentName: "Kim",
+                gender: "male" as const,
+              },
+            ],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+          {
+            id: "seatplan-second",
+            title: "Second plan",
+            assignmentMode: "random" as const,
+            layoutTemplate: { rows: 1, pairsPerRow: 1 },
+            seats: [
+              {
+                seatId: "seat-1",
+                row: 0,
+                pair: 0,
+                side: "left" as const,
+                studentId: "student-alpha",
+                studentName: "Kim",
+                gender: "male" as const,
+              },
+            ],
+            createdAt: "2026-01-02T00:00:00.000Z",
+            updatedAt: "2026-01-02T00:00:00.000Z",
+          },
+        ],
+      },
+      preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+    };
+
+    const result = removeStudentPermanently(appData, "class-alpha", "student-alpha");
+
+    expect(result.studentsByClass["class-alpha"]).not.toContainEqual(
+      expect.objectContaining({ id: "student-alpha" }),
+    );
+    expect(result.seatPlansByClass["class-alpha"].flatMap((plan) => plan.seats)).toEqual([
+      expect.objectContaining({ studentId: null, studentName: null, gender: null }),
+      expect.objectContaining({ studentId: null, studentName: null, gender: null }),
+    ]);
+  });
+
+  it("removes every map owned by a classroom and selects a remaining classroom", () => {
+    const appData = {
+      ...createEmptyAppData("en"),
+      classes: [createClassroom(), createClassroom({ id: "class-beta", name: "Beta" })],
+      studentsByClass: {
+        "class-alpha": [createStudent()],
+        "class-beta": [createStudent({ id: "student-beta" })],
+      },
+      seatPlansByClass: {
+        "class-alpha": [],
+        "class-beta": [],
+      },
+      preferences: { language: "en" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+    };
+
+    expect(removeClassroom(appData, "class-alpha")).toEqual({
+      ...appData,
+      classes: [createClassroom({ id: "class-beta", name: "Beta" })],
+      studentsByClass: { "class-beta": [createStudent({ id: "student-beta" })] },
+      seatPlansByClass: { "class-beta": [] },
+      preferences: { language: "en", recentClassId: "class-beta", timerMinutes: 5 },
+    });
+  });
+
+  it("falls back to a remaining seat plan when the last viewed plan is deleted", () => {
+    const firstPlan = {
+      id: "seatplan-first",
+      title: "First",
+      assignmentMode: "random" as const,
+      layoutTemplate: { rows: 1, pairsPerRow: 1 },
+      seats: [],
+      createdAt: "2026-01-01T00:00:00.000Z",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+    };
+    const secondPlan = { ...firstPlan, id: "seatplan-second", title: "Second" };
+    const appData = {
+      ...createEmptyAppData("ko"),
+      classes: [createClassroom({ lastViewedSeatPlanId: "seatplan-second" })],
+      studentsByClass: { "class-alpha": [] },
+      seatPlansByClass: { "class-alpha": [firstPlan, secondPlan] },
+      preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+    };
+
+    const result = removeSeatPlan(appData, "class-alpha", "seatplan-second");
+
+    expect(result.seatPlansByClass["class-alpha"]).toEqual([firstPlan]);
+    expect(result.classes[0].lastViewedSeatPlanId).toBe("seatplan-first");
+  });
+
+  it("creates a non-throwing recovery snapshot and restores its normalized data", () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem(key: string) {
+        return values.get(key) ?? null;
+      },
+      setItem(key: string, value: string) {
+        values.set(key, value);
+      },
+    };
+    vi.stubGlobal("window", { localStorage: storage });
+    const appData = {
+      ...createEmptyAppData("ko"),
+      classes: [createClassroom()],
+      studentsByClass: { "class-alpha": [] },
+      seatPlansByClass: { "class-alpha": [] },
+      preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+    };
+
+    expect(createRecoverySnapshot(appData)).toEqual({
+      ok: true,
+      bytes: new TextEncoder().encode(JSON.stringify(appData)).byteLength,
+    });
+    expect(restoreRecoverySnapshot("en")).toEqual(appData);
+  });
+
+  it("returns null instead of throwing when a recovery snapshot is unavailable", () => {
+    vi.stubGlobal("window", { localStorage: { getItem: () => "{broken" } });
+
+    expect(restoreRecoverySnapshot("en")).toBeNull();
   });
 
   it("falls back to a safe focus target when the original trigger was removed", () => {

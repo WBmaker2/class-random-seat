@@ -10,10 +10,6 @@ service cloud.firestore {
       return value is string && value.size() > 0;
     }
 
-    function isOptionalStringField(data, key) {
-      return !data.keys().hasAny([key]) || data[key] is string;
-    }
-
     function isOptionalNonEmptyStringField(data, key) {
       return !data.keys().hasAny([key]) || isNonEmptyString(data[key]);
     }
@@ -41,81 +37,20 @@ service cloud.firestore {
 
     function isPreferences(value) {
       return value is map
-        && value.keys().hasOnly(["language", "recentClassId", "lastBackupAt", "lastRestoreAt"])
+        && value.keys().hasOnly([
+          "language",
+          "recentClassId",
+          "lastBackupAt",
+          "lastRestoreAt",
+          "timerMinutes",
+        ])
+        && value.keys().hasAll(["language"])
         && isLanguage(value.language)
         && isOptionalNonEmptyStringField(value, "recentClassId")
         && isOptionalNonEmptyStringField(value, "lastBackupAt")
-        && isOptionalNonEmptyStringField(value, "lastRestoreAt");
-    }
-
-    function isUserProfileDocument(data) {
-      return data.keys().hasOnly([
-          "displayName",
-          "email",
-          "language",
-          "recentClassId",
-          "createdAt",
-          "updatedAt",
-        ])
-        && data.keys().hasAll(["displayName", "email", "language", "createdAt", "updatedAt"])
-        && isNonEmptyString(data.displayName)
-        && isNonEmptyString(data.email)
-        && isLanguage(data.language)
-        && isOptionalNonEmptyStringField(data, "recentClassId")
-        && isNonEmptyString(data.createdAt)
-        && isNonEmptyString(data.updatedAt);
-    }
-
-    function isClassroomDocument(data) {
-      return data.keys().hasOnly([
-          "name",
-          "memo",
-          "layoutTemplate",
-          "lastViewedSeatPlanId",
-          "createdAt",
-          "updatedAt",
-        ])
-        && data.keys().hasAll(["name", "memo", "layoutTemplate", "createdAt", "updatedAt"])
-        && isNonEmptyString(data.name)
-        && data.memo is string
-        && isLayoutTemplate(data.layoutTemplate)
-        && isOptionalNonEmptyStringField(data, "lastViewedSeatPlanId")
-        && isNonEmptyString(data.createdAt)
-        && isNonEmptyString(data.updatedAt);
-    }
-
-    function isStudentDocument(data) {
-      return data.keys().hasOnly(["name", "gender", "createdAt", "updatedAt"])
-        && data.keys().hasAll(["name", "gender", "createdAt", "updatedAt"])
-        && isNonEmptyString(data.name)
-        && isGender(data.gender)
-        && isNonEmptyString(data.createdAt)
-        && isNonEmptyString(data.updatedAt);
-    }
-
-    function isSeatPlanDocument(data) {
-      return data.keys().hasOnly([
-          "title",
-          "assignmentMode",
-          "layoutTemplate",
-          "seats",
-          "createdAt",
-          "updatedAt",
-        ])
-        && data.keys().hasAll([
-          "title",
-          "assignmentMode",
-          "layoutTemplate",
-          "seats",
-          "createdAt",
-          "updatedAt",
-        ])
-        && isNonEmptyString(data.title)
-        && isSeatAssignmentMode(data.assignmentMode)
-        && isLayoutTemplate(data.layoutTemplate)
-        && data.seats is list
-        && isNonEmptyString(data.createdAt)
-        && isNonEmptyString(data.updatedAt);
+        && isOptionalNonEmptyStringField(value, "lastRestoreAt")
+        && (!value.keys().hasAny(["timerMinutes"])
+          || (value.timerMinutes is int && value.timerMinutes >= 1 && value.timerMinutes <= 99));
     }
 
     function isBackupSeatAssignment(data) {
@@ -194,15 +129,7 @@ service cloud.firestore {
           "createdAt",
           "updatedAt",
         ])
-        && data.keys().hasAll([
-          "id",
-          "title",
-          "assignmentMode",
-          "layoutTemplate",
-          "seats",
-          "createdAt",
-          "updatedAt",
-        ])
+        && data.keys().hasAll(["id", "title", "assignmentMode", "layoutTemplate", "seats", "createdAt", "updatedAt"])
         && isNonEmptyString(data.id)
         && isNonEmptyString(data.title)
         && isSeatAssignmentMode(data.assignmentMode)
@@ -229,22 +156,10 @@ service cloud.firestore {
 
     function isBackupAppData(data) {
       return data is map
-        && data.keys().hasOnly([
-          "version",
-          "classes",
-          "studentsByClass",
-          "seatPlansByClass",
-          "preferences",
-        ])
-        && data.keys().hasAll([
-          "version",
-          "classes",
-          "studentsByClass",
-          "seatPlansByClass",
-          "preferences",
-        ])
+        && data.keys().hasOnly(["version", "classes", "studentsByClass", "seatPlansByClass", "preferences"])
+        && data.keys().hasAll(["version", "classes", "studentsByClass", "seatPlansByClass", "preferences"])
         && data.version is int
-        && data.version == 1
+        && (data.version == 1 || data.version == 2)
         && isBackupClassroomList(data.classes)
         && data.studentsByClass is map
         && data.seatPlansByClass is map
@@ -264,34 +179,10 @@ service cloud.firestore {
         && isBackupAppData(data.appData);
     }
 
-    match /users/{userId} {
-      allow read: if isOwner(userId);
-      allow create, update: if isOwner(userId) && isUserProfileDocument(request.resource.data);
+    match /users/{userId}/backups/primary {
+      allow get: if isOwner(userId);
+      allow create, update: if isOwner(userId) && isBackupDocument(request.resource.data);
       allow delete: if isOwner(userId);
-
-      match /backups/primary {
-        allow read: if isOwner(userId);
-        allow create, update: if isOwner(userId) && isBackupDocument(request.resource.data);
-        allow delete: if isOwner(userId);
-      }
-
-      match /classes/{classId} {
-        allow read: if isOwner(userId);
-        allow create, update: if isOwner(userId) && isClassroomDocument(request.resource.data);
-        allow delete: if isOwner(userId);
-
-        match /students/{studentId} {
-          allow read: if isOwner(userId);
-          allow create, update: if isOwner(userId) && isStudentDocument(request.resource.data);
-          allow delete: if isOwner(userId);
-        }
-
-        match /seatPlans/{seatPlanId} {
-          allow read: if isOwner(userId);
-          allow create, update: if isOwner(userId) && isSeatPlanDocument(request.resource.data);
-          allow delete: if isOwner(userId);
-        }
-      }
     }
   }
 }

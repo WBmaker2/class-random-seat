@@ -4,6 +4,7 @@ import { Language, LocalAppData, PersistenceErrorCode, PersistenceResult } from 
 export const LOCAL_APP_DATA_KEY = "class-random-seat-app-data";
 export const LOCAL_RECOVERY_DATA_KEY = "class-random-seat-app-data-recovery";
 
+type LocalStorageReader = Pick<Storage, "getItem">;
 type LocalStorageWriter = Pick<Storage, "setItem">;
 
 function getLocalStorage(): Storage | null {
@@ -67,6 +68,21 @@ export function saveLocalAppData(
   data: LocalAppData,
   storage: LocalStorageWriter | null = getLocalStorage(),
 ): PersistenceResult {
+  return saveAppData(data, LOCAL_APP_DATA_KEY, storage);
+}
+
+export function saveRecoveryAppData(
+  data: LocalAppData,
+  storage: LocalStorageWriter | null = getLocalStorage(),
+): PersistenceResult {
+  return saveAppData(data, LOCAL_RECOVERY_DATA_KEY, storage);
+}
+
+function saveAppData(
+  data: LocalAppData,
+  storageKey: string,
+  storage: LocalStorageWriter | null,
+): PersistenceResult {
   if (!storage) {
     return { ok: false, code: "storage-unavailable" };
   }
@@ -75,11 +91,28 @@ export function saveLocalAppData(
     const serializedData = JSON.stringify(data);
     const bytes = getUtf8ByteLength(serializedData);
 
-    storage.setItem(LOCAL_APP_DATA_KEY, serializedData);
+    storage.setItem(storageKey, serializedData);
 
     return { ok: true, bytes };
   } catch (error) {
     return { ok: false, code: getPersistenceErrorCode(error) };
+  }
+}
+
+export function loadRecoveryAppData(
+  language: Language,
+  storage: LocalStorageReader | null = getLocalStorage(),
+): LocalAppData | null {
+  if (!storage) {
+    return null;
+  }
+
+  try {
+    const rawValue = storage.getItem(LOCAL_RECOVERY_DATA_KEY);
+
+    return rawValue ? normalizeAppData(JSON.parse(rawValue), language) : null;
+  } catch {
+    return null;
   }
 }
 

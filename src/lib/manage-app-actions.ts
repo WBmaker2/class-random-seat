@@ -1,4 +1,6 @@
-import { CloudBackupEnvelope, LocalAppData } from "@/lib/types";
+import { normalizeAppData } from "@/lib/app-data";
+import { loadRecoveryAppData, saveRecoveryAppData } from "@/lib/local-app-data";
+import { CloudBackupEnvelope, Language, LocalAppData, PersistenceResult } from "@/lib/types";
 
 export function buildRestoredAppData(backup: CloudBackupEnvelope): LocalAppData {
   return {
@@ -22,6 +24,93 @@ export function removeStudentFromClass(
       [classId]: (current.studentsByClass[classId] ?? []).filter((item) => item.id !== studentId),
     },
   };
+}
+
+export function removeStudentPermanently(
+  current: LocalAppData,
+  classId: string,
+  studentId: string,
+): LocalAppData {
+  return {
+    ...removeStudentFromClass(current, classId, studentId),
+    seatPlansByClass: {
+      ...current.seatPlansByClass,
+      [classId]: (current.seatPlansByClass[classId] ?? []).map((seatPlan) => ({
+        ...seatPlan,
+        seats: seatPlan.seats.map((seat) =>
+          seat.studentId === studentId
+            ? { ...seat, studentId: null, studentName: null, gender: null }
+            : seat,
+        ),
+      })),
+    },
+  };
+}
+
+export function removeClassroom(current: LocalAppData, classId: string): LocalAppData {
+  const studentsByClass = Object.fromEntries(
+    Object.entries(current.studentsByClass).filter(([id]) => id !== classId),
+  );
+  const seatPlansByClass = Object.fromEntries(
+    Object.entries(current.seatPlansByClass).filter(([id]) => id !== classId),
+  );
+
+  return normalizeAppData(
+    {
+      ...current,
+      classes: current.classes.filter((classroom) => classroom.id !== classId),
+      studentsByClass,
+      seatPlansByClass,
+    },
+    current.preferences.language,
+  );
+}
+
+export function removeSeatPlan(
+  current: LocalAppData,
+  classId: string,
+  seatPlanId: string,
+): LocalAppData {
+  const remainingSeatPlans = (current.seatPlansByClass[classId] ?? []).filter(
+    (seatPlan) => seatPlan.id !== seatPlanId,
+  );
+
+  return normalizeAppData(
+    {
+      ...current,
+      classes: current.classes.map((classroom) => {
+        if (classroom.id !== classId) {
+          return classroom;
+        }
+
+        const classroomWithoutSelection = { ...classroom };
+        delete classroomWithoutSelection.lastViewedSeatPlanId;
+        const nextLastViewedSeatPlanId = remainingSeatPlans.some(
+          (seatPlan) => seatPlan.id === classroom.lastViewedSeatPlanId,
+        )
+          ? classroom.lastViewedSeatPlanId
+          : remainingSeatPlans[0]?.id;
+
+        return {
+          ...classroomWithoutSelection,
+          ...(nextLastViewedSeatPlanId ? { lastViewedSeatPlanId: nextLastViewedSeatPlanId } : {}),
+        };
+      }),
+      seatPlansByClass: {
+        ...current.seatPlansByClass,
+        [classId]: remainingSeatPlans,
+      },
+    },
+    current.preferences.language,
+  );
+}
+
+export function createRecoverySnapshot(data: LocalAppData): PersistenceResult {
+  return saveRecoveryAppData(data);
+}
+
+export function restoreRecoverySnapshot(language: Language): LocalAppData | null {
+  return loadRecoveryAppData(language);
 }
 
 export function resolveDialogFocusTarget(

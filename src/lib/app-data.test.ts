@@ -1,7 +1,25 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
+
+const firebaseTestState = vi.hoisted(() => ({
+  setDoc: vi.fn(),
+}));
+
+vi.mock("firebase/firestore", () => ({
+  doc: vi.fn(() => ({})),
+  getDoc: vi.fn(),
+  setDoc: firebaseTestState.setDoc,
+}));
+
+vi.mock("./firebase/client", () => ({
+  getFirebaseDb: vi.fn(() => ({})),
+}));
 
 import { createEmptyAppData, deriveInitialSelection, normalizeAppData } from "./app-data";
-import { CLOUD_BACKUP_SCHEMA_VERSION, normalizeCloudBackup } from "./firebase/data";
+import {
+  CLOUD_BACKUP_SCHEMA_VERSION,
+  normalizeCloudBackup,
+  uploadCloudBackup,
+} from "./firebase/data";
 import { ClassroomRecord, SeatPlanRecord, StudentRecord } from "./types";
 
 function createClassroom(overrides: Partial<ClassroomRecord> = {}): ClassroomRecord {
@@ -158,6 +176,22 @@ describe("normalizeAppData", () => {
       selectedClassId: "class-alpha",
       selectedSeatPlanId: "seatplan-alpha",
     });
+  });
+
+  it("removes a stale last-viewed seat-plan reference when a class has no plans", () => {
+    const normalized = normalizeAppData(
+      {
+        version: 2,
+        classes: [createClassroom({ lastViewedSeatPlanId: "deleted-seatplan" })],
+        studentsByClass: { "class-alpha": [] },
+        seatPlansByClass: { "class-alpha": [] },
+        preferences: { language: "ko", recentClassId: "class-alpha" },
+      },
+      "en",
+    );
+
+    expect(normalized.classes[0]).not.toHaveProperty("lastViewedSeatPlanId");
+    expect(deriveInitialSelection(normalized).selectedSeatPlanId).toBe("");
   });
 
   it("migrates version 1 data with the default timer duration", () => {
@@ -365,5 +399,23 @@ describe("normalizeCloudBackup", () => {
     expect(backup?.savedAt).toMatch(
       /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?Z$/,
     );
+  });
+});
+
+describe("uploadCloudBackup", () => {
+  it("rejects oversized serialized UTF-8 backups before Firestore is written", async () => {
+    firebaseTestState.setDoc.mockResolvedValue(undefined);
+    const appData = {
+      ...createEmptyAppData("ko"),
+      classes: [createClassroom({ memo: "가".repeat(900 * 1024) })],
+      studentsByClass: { "class-alpha": [] },
+      seatPlansByClass: { "class-alpha": [] },
+      preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+    };
+
+    await expect(uploadCloudBackup("owner", appData)).rejects.toMatchObject({
+      name: "CloudBackupTooLargeError",
+    });
+    expect(firebaseTestState.setDoc).not.toHaveBeenCalled();
   });
 });

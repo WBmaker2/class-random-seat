@@ -13,6 +13,7 @@
     "test": "npm run test:unit",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
+    "test:rules": "firebase emulators:exec --only firestore \"vitest run --config vitest.rules.config.ts\"",
     "test:smoke": "playwright test",
     "test:smoke:headed": "playwright test --headed",
     "verify": "npm run lint && npm run test:unit && npm run build && npm run test:smoke"
@@ -25,6 +26,7 @@
     "react-dom": "^19.2.7"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^5.0.1",
     "@playwright/test": "^1.59.1",
     "@types/node": "^24.13.3",
     "@types/react": "^19.0.12",

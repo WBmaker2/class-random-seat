@@ -207,8 +207,11 @@ export function normalizeAppData(raw: unknown, fallbackLanguage: Language): Loca
       seatPlansByClass[classroom.id] ?? [],
     );
 
+    const classroomWithoutSelection = { ...classroom };
+    delete classroomWithoutSelection.lastViewedSeatPlanId;
+
     return {
-      ...classroom,
+      ...classroomWithoutSelection,
       ...(lastViewedSeatPlanId ? { lastViewedSeatPlanId } : {}),
     };
   });
