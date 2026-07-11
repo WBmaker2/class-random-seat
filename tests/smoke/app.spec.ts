@@ -19,6 +19,7 @@ const createSeatPlanButtonPattern = /^자리표 만들기$|^Create seat plan$/;
 const deleteButtonPattern = /^삭제$|^Delete$/;
 const cancelButtonPattern = /^취소$|^Cancel$/;
 const seatPlanPlaceholderPattern = /예: 4월 자리|Example: April seats/;
+const longStudentName = "A deliberately long student name that must be ellipsized inside a fixed seat";
 
 function createMobileGeometryData() {
   const timestamp = "2026-07-12T00:00:00.000Z";
@@ -29,15 +30,20 @@ function createMobileGeometryData() {
         const pair = pairIndex + 1;
         const seatId = `r${row}-p${pair}-${side}`;
         const studentNumber = (rowIndex * 6) + (pairIndex * 2) + (side === "left" ? 1 : 2);
+        const isEmptySeat = seatId === "r1-p1-right";
 
         return {
           seatId,
           row,
           pair,
           side,
-          studentId: `student-${studentNumber}`,
-          studentName: `Student ${studentNumber} With A Long Name`,
-          gender: studentNumber % 2 === 0 ? "female" : "male",
+          studentId: isEmptySeat ? null : `student-${studentNumber}`,
+          studentName: isEmptySeat
+            ? null
+            : studentNumber === 1
+              ? longStudentName
+              : `Student ${studentNumber}`,
+          gender: isEmptySeat ? null : studentNumber % 2 === 0 ? "female" : "male",
         };
       }),
     ).flat(),
@@ -87,6 +93,31 @@ async function seedMobileGeometryClassroom(page: Page) {
     ({ key, value }) => window.localStorage.setItem(key, JSON.stringify(value)),
     { key: LOCAL_APP_DATA_KEY, value: data },
   );
+}
+
+async function tabUntilFocused(page: Page, target: ReturnType<Page["locator"]>, label: string) {
+  const focusHistory: string[] = [];
+
+  for (let step = 0; step < 80; step += 1) {
+    await page.keyboard.press("Tab");
+
+    if (await target.evaluate((element) => document.activeElement === element)) {
+      return;
+    }
+
+    focusHistory.push(
+      await page.evaluate(() => {
+        const activeElement = document.activeElement;
+        const label =
+          activeElement?.getAttribute("aria-label") ??
+          activeElement?.getAttribute("placeholder") ??
+          (activeElement?.tagName === "BODY" ? "body" : activeElement?.textContent?.trim());
+        return `${activeElement?.tagName ?? "none"}:${label?.slice(0, 80) ?? ""}`;
+      }),
+    );
+  }
+
+  throw new Error(`Keyboard focus did not reach ${label}. ${focusHistory.join(" | ")}`);
 }
 
 function captureClientErrors(page: Page) {
@@ -182,7 +213,7 @@ test("manage page renders its primary sections", async ({ page }) => {
   assertNoClientErrors();
 });
 
-test("mobile seat board preserves four rows and three desk pairs without document overflow", async (
+test("mobile seat board keeps deterministic row widths, ellipsis, and touch scrolling", async (
   { page },
   testInfo,
 ) => {
@@ -196,38 +227,84 @@ test("mobile seat board preserves four rows and three desk pairs without documen
 
   const firstRowSeats = board.locator('[data-seat-id^="r1-"]');
   await expect(firstRowSeats).toHaveCount(6);
+  const pairTrack = board.getByTestId("seat-pair-track");
+  await expect(pairTrack).toHaveCount(4);
 
   const geometry = await board.evaluate((element) => {
     const firstRow = Array.from(element.querySelectorAll<HTMLElement>('[data-seat-id^="r1-"]'));
-    const names = Array.from(element.querySelectorAll<HTMLElement>("[data-seat-name]"));
+    const pairs = Array.from(element.querySelectorAll<HTMLElement>("[data-seat-pair]"));
+    const pairTrackElement = element.querySelector<HTMLElement>('[data-testid="seat-pair-track"]');
+    const longNameElement = element.querySelector<HTMLElement>('[data-seat-name="r1-p1-left"]');
 
     return {
       clientWidth: element.clientWidth,
       scrollWidth: element.scrollWidth,
       rowTops: firstRow.map((seat) => Math.round(seat.getBoundingClientRect().top)),
-      names: names.map((name) => {
-        const style = window.getComputedStyle(name);
-        return { whiteSpace: style.whiteSpace, writingMode: style.writingMode };
-      }),
+      pairTrackWidth: pairTrackElement?.getBoundingClientRect().width ?? 0,
+      pairWidths: pairs.slice(0, 3).map((pair) => pair.getBoundingClientRect().width),
+      longName: longNameElement
+        ? {
+            clientWidth: longNameElement.clientWidth,
+            scrollWidth: longNameElement.scrollWidth,
+            textOverflow: window.getComputedStyle(longNameElement).textOverflow,
+            whiteSpace: window.getComputedStyle(longNameElement).whiteSpace,
+            writingMode: window.getComputedStyle(longNameElement).writingMode,
+          }
+        : null,
       documentOverflow: document.documentElement.scrollWidth > window.innerWidth,
     };
   });
 
   expect(new Set(geometry.rowTops).size).toBe(1);
+  expect(geometry.pairTrackWidth).toBeGreaterThanOrEqual(564);
+  expect(geometry.pairTrackWidth).toBeLessThan(600);
+  expect(geometry.pairWidths.every((width) => width >= 179 && width <= 181)).toBe(true);
   expect(geometry.scrollWidth).toBeGreaterThan(geometry.clientWidth);
+  expect(geometry.scrollWidth).toBeLessThan(700);
   expect(geometry.documentOverflow).toBe(false);
-  expect(geometry.names).toHaveLength(24);
-  expect(geometry.names).toEqual(
-    expect.arrayContaining([{ whiteSpace: "nowrap", writingMode: "horizontal-tb" }]),
+  expect(geometry.longName).not.toBeNull();
+  expect(geometry.longName).toMatchObject({ textOverflow: "ellipsis", whiteSpace: "nowrap", writingMode: "horizontal-tb" });
+  expect(geometry.longName?.scrollWidth).toBeGreaterThan(geometry.longName?.clientWidth ?? 0);
+  await expect(board.locator('[data-seat-id="r1-p1-left"]')).toHaveAttribute(
+    "aria-label",
+    new RegExp(longStudentName),
   );
-  expect(
-    geometry.names.every(
-      (name) => name.whiteSpace === "nowrap" && name.writingMode === "horizontal-tb",
-    ),
-  ).toBe(true);
+
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 1 });
+
+  const mobileContext = await page.evaluate(() => ({
+    coarsePointer: window.matchMedia("(pointer: coarse)").matches,
+    maxTouchPoints: navigator.maxTouchPoints,
+    userAgent: navigator.userAgent,
+  }));
+  expect(mobileContext.coarsePointer).toBe(true);
+  expect(mobileContext.maxTouchPoints).toBeGreaterThan(0);
+  expect(mobileContext.userAgent).toMatch(/Mobile/);
+
+  await board.evaluate((element) => {
+    element.scrollLeft = 0;
+  });
+  await board.scrollIntoViewIfNeeded();
+  const boardBox = await board.boundingBox();
+  expect(boardBox).not.toBeNull();
+
+  if (!boardBox) {
+    throw new Error("Seat board has no bounding box.");
+  }
+
+  await cdp.send("Input.synthesizeScrollGesture", {
+    gestureSourceType: "touch",
+    x: boardBox.x + boardBox.width - 36,
+    y: boardBox.y + Math.min(60, boardBox.height / 2),
+    xDistance: -240,
+    yDistance: 0,
+    speed: 800,
+  });
+  await expect.poll(async () => board.evaluate((element) => element.scrollLeft)).toBeGreaterThan(20);
 });
 
-test("selectable seats have visible keyboard focus and respect reduced motion", async (
+test("seat grid keyboard order skips empty cells and keeps focus visible with reduced motion", async (
   { page },
   testInfo,
 ) => {
@@ -236,11 +313,32 @@ test("selectable seats have visible keyboard focus and respect reduced motion", 
   await seedMobileGeometryClassroom(page);
   await page.goto("/manage");
 
-  const seat = page.locator('[data-seat-button-id="r1-p1-left"]');
-  await seat.focus();
-  await expect(seat).toBeFocused();
+  const board = page.getByRole("grid", { name: "Seat board" });
+  const planItem = page.getByRole("button", { name: /Mobile geometry plan/ }).first();
+  const firstSeat = page.locator('[data-seat-button-id="r1-p1-left"]');
+  const nextSeat = page.locator('[data-seat-button-id="r1-p2-left"]');
+  const focusedSeat = page.locator('[data-seat-button-id="r1-p3-left"]');
+  const emptyCell = board.locator('[data-seat-id="r1-p1-right"]');
 
-  const focusStyle = await seat.evaluate((element) => {
+  await expect(board.getByRole("row")).toHaveCount(4);
+  await expect(board.getByRole("gridcell")).toHaveCount(24);
+  await expect(emptyCell).toHaveAttribute("aria-label", /empty/i);
+  await expect(emptyCell.getByRole("button")).toHaveCount(0);
+  await expect(firstSeat).toHaveAttribute("aria-pressed", "false");
+  await expect(firstSeat).toHaveAccessibleName(new RegExp(longStudentName));
+  await expect(firstSeat.locator("xpath=..")).not.toHaveAttribute("aria-label");
+
+  await tabUntilFocused(page, planItem, "the seat-plan item");
+  await expect(planItem).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(firstSeat).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(nextSeat).toBeFocused();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Tab");
+  await expect(focusedSeat).toBeFocused();
+
+  const focusStyle = await focusedSeat.evaluate((element) => {
     const style = window.getComputedStyle(element);
     return {
       boxShadow: style.boxShadow,
@@ -253,6 +351,24 @@ test("selectable seats have visible keyboard focus and respect reduced motion", 
 
   expect(focusStyle.outlineStyle !== "none" || focusStyle.boxShadow !== "none").toBe(true);
   expect(focusStyle.outlineColor).not.toBe("rgba(0, 0, 0, 0)");
+  expect(focusStyle.boxShadow).toContain("inset");
   expect(focusStyle.transitionDuration).toBe("0s");
   expect(focusStyle.transform).toBe("none");
+
+  const planFocusStyle = await planItem.evaluate((element) => {
+    const style = window.getComputedStyle(element);
+    return { boxShadow: style.boxShadow, outlineStyle: style.outlineStyle };
+  });
+  expect(planFocusStyle.outlineStyle !== "none" || planFocusStyle.boxShadow !== "none").toBe(true);
+
+  const boardBox = await board.boundingBox();
+  const seatBox = await focusedSeat.boundingBox();
+
+  if (!boardBox || !seatBox) {
+    throw new Error("Focused seat or board has no bounding box.");
+  }
+
+  expect(await board.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
+  expect(seatBox.x).toBeGreaterThanOrEqual(boardBox.x);
+  expect(seatBox.x + seatBox.width).toBeLessThanOrEqual(boardBox.x + boardBox.width);
 });

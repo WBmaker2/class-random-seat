@@ -34,8 +34,10 @@ export default defineConfig({
     {
       name: "mobile-chromium",
       use: {
-        ...devices["Desktop Chrome"],
+        ...devices["Pixel 5"],
         viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
       },
     },
   ],

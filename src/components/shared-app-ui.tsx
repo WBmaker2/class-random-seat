@@ -1,6 +1,6 @@
 "use client";
 
-import { CSSProperties } from "react";
+import type { CSSProperties } from "react";
 import clsx from "clsx";
 import styles from "@/components/dashboard-app.module.css";
 import { buildSeatPositions } from "@/lib/layout";
@@ -63,7 +63,14 @@ export function SeatGrid({
   selectedSeatIds?: string[];
 }) {
   const positions = buildSeatPositions(layout);
-  const boardStyle = { "--pairs-per-row": layout.pairsPerRow } as CSSProperties;
+  const pairTrackMinWidth = (layout.pairsPerRow * 180) + (Math.max(0, layout.pairsPerRow - 1) * 12);
+  const boardStyle: CSSProperties & {
+    "--pairs-per-row": number;
+    "--seat-row-min-width": string;
+  } = {
+    "--pairs-per-row": layout.pairsPerRow,
+    "--seat-row-min-width": `${pairTrackMinWidth}px`,
+  };
 
   return (
     <div
@@ -87,7 +94,7 @@ export function SeatGrid({
               <div aria-label={`Row ${row}`} className={styles.rowBadge} role="rowheader">
                 {row}
               </div>
-              <div className={styles.pairTrack}>
+              <div className={styles.pairTrack} data-testid="seat-pair-track">
                 {Array.from({ length: layout.pairsPerRow }, (_, pairIndex) => pairIndex + 1).map(
                   (pair) => {
                     const pairSeats = rowPositions.filter((position) => position.pair === pair);
@@ -96,8 +103,9 @@ export function SeatGrid({
                       <div className={styles.pair} data-seat-pair={`${row}-${pair}`} key={`${row}-${pair}`}>
                         {pairSeats.map((position) => {
                           const assigned = seats?.find((seat) => seat.seatId === position.seatId);
-                          const isClickable = Boolean(onSeatClick);
-                          const isSelected = selectedSeatIds?.includes(position.seatId) ?? false;
+                          const isClickable = Boolean(assigned?.studentId && onSeatClick);
+                          const isSelected =
+                            isClickable && (selectedSeatIds?.includes(position.seatId) ?? false);
 
                           const seatClassName = clsx(
                             styles.seat,
@@ -119,7 +127,7 @@ export function SeatGrid({
                             <>
                               <span
                                 className={styles.seatName}
-                                data-seat-name
+                                data-seat-name={position.seatId}
                                 title={assigned?.studentName ?? emptyLabel}
                               >
                                 {assigned?.studentName ?? emptyLabel}
@@ -137,7 +145,8 @@ export function SeatGrid({
 
                           return (
                             <div
-                              aria-label={ariaLabel}
+                              {...(!isClickable ? { "aria-label": ariaLabel } : {})}
+                              className={styles.seatGridCell}
                               data-seat-id={position.seatId}
                               key={position.seatId}
                               role="gridcell"
