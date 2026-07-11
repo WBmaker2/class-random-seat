@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import styles from "@/components/dashboard-app.module.css";
 import { LanguageSwitch, SeatGrid } from "@/components/shared-app-ui";
@@ -52,7 +52,6 @@ export function HomeApp() {
   const { language, setLanguage } = useLanguage();
   const { t } = useI18n();
   const audioContextRef = useRef<AudioContext | null>(null);
-  const timerCompleteRef = useRef<() => void>(() => undefined);
   const pickerCelebrationTimeoutRef = useRef<number | null>(null);
   const {
     appData,
@@ -235,9 +234,9 @@ export function HomeApp() {
       sparkle.stop(noteEnd);
     });
   };
-  timerCompleteRef.current = () => {
+  const handleTimerComplete = useEffectEvent(() => {
     void playTimerCompleteSound();
-  };
+  });
 
   useEffect(() => {
     if (!timerRunning) {
@@ -250,7 +249,6 @@ export function HomeApp() {
           window.clearInterval(interval);
           setTimerRunning(false);
           setTimerDone(true);
-          timerCompleteRef.current();
           return 0;
         }
 
@@ -262,6 +260,12 @@ export function HomeApp() {
       window.clearInterval(interval);
     };
   }, [timerRunning]);
+
+  useEffect(() => {
+    if (timerDone) {
+      handleTimerComplete();
+    }
+  }, [timerDone]);
 
   useEffect(() => {
     return () => {
@@ -276,6 +280,7 @@ export function HomeApp() {
   }, []);
 
   useEffect(() => {
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- A scope change must clear stale picker output after the selection commits.
     setPickerResult([]);
     setPickerCelebrationOpen(false);
     setStatusMessage("");

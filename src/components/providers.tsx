@@ -19,6 +19,7 @@ export function AppProviders({ children }: { children: React.ReactNode }) {
       | null;
 
     if (savedLanguage === "ko" || savedLanguage === "en") {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- Browser storage is intentionally applied only after hydration to prevent an SSR/client mismatch.
       setLanguageState(savedLanguage);
     }
   }, []);

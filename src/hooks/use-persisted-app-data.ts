@@ -38,6 +38,7 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
 
     const loadedData = loadLocalAppData(language);
     pendingHydratedLanguageRef.current = loadedData.preferences.language;
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- Local storage hydration must replace the server-safe empty data after mount.
     setAppData(loadedData);
     applyDerivedSelection(loadedData);
 
@@ -71,6 +72,7 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
       return;
     }
 
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- A language change must be persisted after hydration without overwriting the hydrated payload.
     setAppData((current) => {
       if (current.preferences.language === language) {
         return current;

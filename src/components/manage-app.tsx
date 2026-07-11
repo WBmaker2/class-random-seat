@@ -135,7 +135,7 @@ export function ManageApp() {
   const { t } = useI18n();
   const [auth, setAuth] = useState<ReturnType<typeof getFirebaseAuth> | null>(null);
   const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authLoading, setAuthLoading] = useState(true);
+  const [authLoading, setAuthLoading] = useState(hasFirebaseConfig);
   const {
     appData,
     setAppData,
@@ -201,13 +201,13 @@ export function ManageApp() {
 
   useEffect(() => {
     if (!hasFirebaseConfig) {
-      setAuthLoading(false);
       return undefined;
     }
 
     const nextAuth = getFirebaseAuth();
 
     if (!nextAuth) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- An authentication initialization failure must release the disabled sign-in control.
       setAuthLoading(false);
       return undefined;
     }
@@ -232,6 +232,7 @@ export function ManageApp() {
 
   useEffect(() => {
     if (selectedSeatPlan) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect -- The editor must reflect the persisted mode whenever the selected plan changes.
       setAssignmentMode(selectedSeatPlan.assignmentMode);
     }
 
