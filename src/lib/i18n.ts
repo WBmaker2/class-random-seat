@@ -1,6 +1,8 @@
 import { useLanguage } from "@/components/providers";
 import { Language } from "@/lib/types";
 
+export type Translation = (key: string) => string;
+
 const dictionaries: Record<Language, Record<string, string>> = {
   ko: {
     appTitle: "교실 자리 바꾸기 도우미",
@@ -262,7 +264,7 @@ const dictionaries: Record<Language, Record<string, string>> = {
 export function useI18n() {
   const { language } = useLanguage();
 
-  const t = (key: string) => dictionaries[language][key] ?? key;
+  const t: Translation = (key) => dictionaries[language][key] ?? key;
 
   return { t, language };
 }

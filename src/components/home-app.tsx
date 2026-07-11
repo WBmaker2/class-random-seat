@@ -1,36 +1,20 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import clsx from "clsx";
 import styles from "@/components/dashboard-app.module.css";
-import { LanguageSwitch, SeatGrid } from "@/components/shared-app-ui";
+import { RandomPickerSection } from "@/components/home/random-picker-section";
+import { SeatPlanSection } from "@/components/home/seat-plan-section";
+import { TimerSection } from "@/components/home/timer-section";
+import { LanguageSwitch } from "@/components/shared-app-ui";
 import { useLanguage } from "@/components/providers";
+import { useClassroomTimer } from "@/hooks/use-classroom-timer";
 import { usePersistedAppData } from "@/hooks/use-persisted-app-data";
 import { useI18n } from "@/lib/i18n";
-import { drawRandomStudents, getSeatCapacity } from "@/lib/layout";
+import { drawRandomStudents } from "@/lib/layout";
 import { Language, PickerDrawCount, PickerGenderFilter, StudentRecord } from "@/lib/types";
 import { APP_VERSION } from "@/lib/version";
-
-function formatDate(value?: string, language: Language = "ko") {
-  if (!value) {
-    return "";
-  }
-
-  return new Intl.DateTimeFormat(language === "ko" ? "ko-KR" : "en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
-
-function formatTimer(seconds: number) {
-  const minutes = Math.floor(seconds / 60)
-    .toString()
-    .padStart(2, "0");
-  const remainingSeconds = (seconds % 60).toString().padStart(2, "0");
-
-  return `${minutes}:${remainingSeconds}`;
-}
 
 function getAudioContext() {
   if (typeof window === "undefined") {
@@ -73,10 +57,6 @@ export function HomeApp() {
   >({});
   const [pickerCelebrationOpen, setPickerCelebrationOpen] = useState(false);
   const [pickerAnimationKey, setPickerAnimationKey] = useState(0);
-  const [timerMinutes, setTimerMinutes] = useState(5);
-  const [remainingSeconds, setRemainingSeconds] = useState(300);
-  const [timerRunning, setTimerRunning] = useState(false);
-  const [timerDone, setTimerDone] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -234,38 +214,21 @@ export function HomeApp() {
       sparkle.stop(noteEnd);
     });
   };
-  const handleTimerComplete = useEffectEvent(() => {
-    void playTimerCompleteSound();
+  const timer = useClassroomTimer({
+    initialMinutes: appData.preferences.timerMinutes,
+    onMinutesChange: (timerMinutes) => {
+      setAppData((current) => ({
+        ...current,
+        preferences: {
+          ...current.preferences,
+          timerMinutes,
+        },
+      }));
+    },
+    onComplete: () => {
+      void playTimerCompleteSound();
+    },
   });
-
-  useEffect(() => {
-    if (!timerRunning) {
-      return undefined;
-    }
-
-    const interval = window.setInterval(() => {
-      setRemainingSeconds((current) => {
-        if (current <= 1) {
-          window.clearInterval(interval);
-          setTimerRunning(false);
-          setTimerDone(true);
-          return 0;
-        }
-
-        return current - 1;
-      });
-    }, 1000);
-
-    return () => {
-      window.clearInterval(interval);
-    };
-  }, [timerRunning]);
-
-  useEffect(() => {
-    if (timerDone) {
-      handleTimerComplete();
-    }
-  }, [timerDone]);
 
   useEffect(() => {
     return () => {
@@ -385,14 +348,6 @@ export function HomeApp() {
     }
   };
 
-  const applyTimerMinutes = (nextMinutes: number) => {
-    const safeMinutes = Math.max(1, Math.min(99, nextMinutes));
-    setTimerMinutes(safeMinutes);
-    setRemainingSeconds(safeMinutes * 60);
-    setTimerRunning(false);
-    setTimerDone(false);
-  };
-
   if (!localDataReady) {
     return null;
   }
@@ -438,278 +393,42 @@ export function HomeApp() {
           ) : null}
         </div>
 
-        <section className={clsx(styles.card, styles.cardInner)}>
-          <div className={styles.cardHeader}>
-            <div>
-              <h2 className={styles.cardTitle}>{t("seatPlans")}</h2>
-              <p className={styles.muted}>
-                {selectedClass ? `${selectedClass.name} · ${t("mostRecentFallback")}` : t("noClassSelected")}
-              </p>
-            </div>
-          </div>
+        <SeatPlanSection
+          classes={classes}
+          currentLayout={currentLayout}
+          language={language}
+          onSelectClass={handleSelectClass}
+          onSelectSeatPlan={handleSelectSeatPlan}
+          seatPlans={seatPlans}
+          selectedClass={selectedClass}
+          selectedClassId={selectedClassId}
+          selectedSeatPlan={selectedSeatPlan}
+          selectedSeatPlanId={selectedSeatPlanId}
+          t={t}
+        />
 
-          {classes.length > 0 ? (
-            <div className={styles.fieldGrid}>
-              <div className={styles.field}>
-                <span className={styles.label}>{t("classPanel")}</span>
-                <div className={styles.toggleGroup}>
-                  {classes.map((classroom) => (
-                    <button
-                      key={classroom.id}
-                      className={clsx(
-                        styles.chipButton,
-                        selectedClassId === classroom.id && styles.chipButtonActive,
-                      )}
-                      aria-pressed={selectedClassId === classroom.id}
-                      onClick={() => handleSelectClass(classroom.id)}
-                      type="button"
-                    >
-                      {classroom.name}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-          ) : null}
+        <RandomPickerSection
+          animationKey={pickerAnimationKey}
+          candidates={pickerCandidates}
+          celebrationOpen={pickerCelebrationOpen}
+          count={pickerCount}
+          gender={pickerGender}
+          onCountChange={setPickerCount}
+          onDraw={() => {
+            void handleDrawStudents();
+          }}
+          onGenderChange={setPickerGender}
+          progressLabel={pickerProgressLabel}
+          progressText={pickerProgressText}
+          result={pickerResult}
+          selectedClass={selectedClass}
+          students={students}
+          t={t}
+        />
 
-          {!selectedClass ? (
-            <div className={styles.emptyState}>{t("homeManageHint")}</div>
-          ) : (
-            <div className={styles.mainGrid}>
-              {seatPlans.length > 0 ? (
-                <div className={styles.field}>
-                  <span className={styles.label}>{t("monthHistory")}</span>
-                  <div className={styles.toggleGroup}>
-                    {seatPlans.map((seatPlan) => (
-                      <button
-                        key={seatPlan.id}
-                        className={clsx(
-                          styles.tabButton,
-                          selectedSeatPlanId === seatPlan.id && styles.tabButtonActive,
-                        )}
-                        aria-pressed={selectedSeatPlanId === seatPlan.id}
-                        onClick={() => handleSelectSeatPlan(seatPlan.id)}
-                        type="button"
-                      >
-                        {seatPlan.title}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              ) : (
-                <div className={styles.emptyState}>{t("emptySeatPlans")}</div>
-              )}
-
-              <div className={styles.layoutPreview}>
-                <div className={styles.itemHead}>
-                  <div>
-                    <h3 className={styles.cardTitle}>{t("seatPreviewTitle")}</h3>
-                    <p className={styles.muted}>{t("seatMapLegend")}</p>
-                  </div>
-                  <div className={styles.statusStack}>
-                    <span className={styles.pill}>
-                      {t("totalSeats")} {getSeatCapacity(currentLayout)}
-                    </span>
-                    {selectedSeatPlan ? (
-                      <span className={styles.pill}>
-                        {selectedSeatPlan.title} · {formatDate(selectedSeatPlan.createdAt, language)}
-                      </span>
-                    ) : null}
-                  </div>
-                </div>
-                <SeatGrid
-                  emptyLabel={t("emptySeat")}
-                  seats={selectedSeatPlan?.seats}
-                  layout={currentLayout}
-                />
-              </div>
-            </div>
-          )}
-        </section>
-
-        <section className={clsx(styles.card, styles.cardInner)}>
-          <div className={styles.cardHeader}>
-            <div>
-              <h2 className={styles.cardTitle}>{t("randomPicker")}</h2>
-              <p className={styles.muted}>{selectedClass ? selectedClass.name : t("noClassSelected")}</p>
-            </div>
-          </div>
-          <div className={styles.fieldGrid}>
-            <div className={styles.field}>
-              <span className={styles.label}>{t("pickerGender")}</span>
-              <div className={styles.toggleGroup}>
-                {([
-                  ["all", t("pickerAll")],
-                  ["male", t("male")],
-                  ["female", t("female")],
-                ] as [PickerGenderFilter, string][]).map(([filter, label]) => (
-                  <button
-                    key={filter}
-                    className={clsx(
-                      styles.pickerButton,
-                      pickerGender === filter && styles.pickerButtonActive,
-                    )}
-                    aria-pressed={pickerGender === filter}
-                    onClick={() => setPickerGender(filter)}
-                    type="button"
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className={styles.field}>
-              <span className={styles.label}>{t("pickerCount")}</span>
-              <div className={styles.toggleGroup}>
-                {[1, 2, 3, 4, 5].map((count) => (
-                  <button
-                    key={count}
-                    className={clsx(
-                      styles.pickerButton,
-                      pickerCount === count && styles.pickerButtonActive,
-                    )}
-                    aria-pressed={pickerCount === count}
-                    onClick={() => setPickerCount(count as PickerDrawCount)}
-                    type="button"
-                  >
-                    {count}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <button
-              className={styles.button}
-              disabled={students.length === 0}
-              onClick={handleDrawStudents}
-              type="button"
-            >
-              {t("drawNow")}
-            </button>
-
-            {pickerCandidates.length > 0 ? (
-              <div className={styles.pickerProgressCard}>
-                <span className={styles.pickerProgressLabel}>{pickerProgressLabel}</span>
-                <span className={styles.pickerProgressValue}>{pickerProgressText}</span>
-              </div>
-            ) : null}
-
-            {pickerResult.length === 0 ? (
-              <div className={styles.emptyState}>{t("noPickerResult")}</div>
-            ) : (
-              <div className={styles.pickerResults} key={pickerAnimationKey} role="status">
-                {pickerResult.map((student) => (
-                  <div
-                    className={clsx(
-                      styles.pickerResultItem,
-                      pickerResult.length === 1 && styles.pickerResultItemPrimary,
-                    )}
-                    key={student.id}
-                  >
-                    <div className={styles.pickerResultBody}>
-                      <span className={styles.pickerResultName}>{student.name}</span>
-                      <span className={styles.pickerResultGender}>
-                        {student.gender === "male" ? t("male") : t("female")}
-                      </span>
-                    </div>
-                  </div>
-                ))}
-              </div>
-            )}
-          </div>
-        </section>
-
-        <section className={clsx(styles.card, styles.cardInner)}>
-          <div className={styles.cardHeader}>
-            <div>
-              <h2 className={styles.cardTitle}>{t("timer")}</h2>
-              <p className={styles.muted}>{timerDone ? t("timerDone") : t("ready")}</p>
-            </div>
-            <span className={styles.pill}>{formatTimer(remainingSeconds)}</span>
-          </div>
-          <div className={styles.fieldGrid}>
-            <div className={clsx(styles.timerValue, timerDone && styles.timerDone)}>
-              {formatTimer(remainingSeconds)}
-            </div>
-            <div className={styles.quickButtons}>
-              {[1, 3, 5, 10, 15].map((minute) => (
-                <button
-                  key={minute}
-                  className={clsx(
-                    styles.chipButton,
-                    timerMinutes === minute && styles.chipButtonActive,
-                  )}
-                  aria-pressed={timerMinutes === minute}
-                  onClick={() => applyTimerMinutes(minute)}
-                  type="button"
-                >
-                  {minute} {t("minutes")}
-                </button>
-              ))}
-            </div>
-            <div className={styles.field}>
-              <label className={styles.label} htmlFor="custom-minutes-home">
-                {t("minutes")}
-              </label>
-              <input
-                className={styles.input}
-                id="custom-minutes-home"
-                min={1}
-                onChange={(event) => applyTimerMinutes(Number(event.target.value) || 1)}
-                type="number"
-                value={timerMinutes}
-              />
-            </div>
-            <div className={styles.inlineActions}>
-              <button
-                className={styles.button}
-                onClick={async () => {
-                  await ensureAudioReady();
-                  setTimerRunning(true);
-                  setTimerDone(false);
-                }}
-                type="button"
-              >
-                {t("start")}
-              </button>
-              <button className={styles.ghostButton} onClick={() => setTimerRunning(false)} type="button">
-                {t("pause")}
-              </button>
-              <button
-                className={styles.ghostButton}
-                onClick={() => applyTimerMinutes(timerMinutes)}
-                type="button"
-              >
-                {t("reset")}
-              </button>
-            </div>
-          </div>
-        </section>
+        <TimerSection onStart={ensureAudioReady} t={t} timer={timer} />
       </div>
 
-      {pickerCelebrationOpen && pickerResult.length > 0 ? (
-        <div className={styles.pickerCelebrationBackdrop}>
-          <div className={styles.pickerCelebrationModal} key={pickerAnimationKey}>
-            <span className={styles.eyebrow}>{t("drawSummary")}</span>
-            <div
-              className={clsx(
-                styles.pickerCelebrationNames,
-                pickerResult.length === 1 && styles.pickerCelebrationNamesSingle,
-              )}
-            >
-              {pickerResult.map((student) => (
-                <div className={styles.pickerCelebrationCard} key={student.id}>
-                  <span className={styles.pickerCelebrationName}>{student.name}</span>
-                  <span className={styles.pickerCelebrationMeta}>
-                    {student.gender === "male" ? t("male") : t("female")}
-                  </span>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-      ) : null}
     </main>
   );
 }
