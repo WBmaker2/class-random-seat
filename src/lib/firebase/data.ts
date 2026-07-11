@@ -174,14 +174,18 @@ function validateSeat(
     return value;
   }
 
-  if (!isNonEmptyString(value.studentId) || !isNonEmptyString(value.studentName)) {
+  if (
+    !isNonEmptyString(value.studentId) ||
+    !isNonEmptyString(value.studentName) ||
+    (value.gender !== "male" && value.gender !== "female")
+  ) {
     invalid(`seatPlansByClass.${classId}.${planId}.seats[${index}] has an invalid student reference.`);
   }
 
   const student = students.get(value.studentId);
 
-  if (!student || value.gender !== student.gender || value.studentName !== student.name) {
-    invalid(`seatPlansByClass.${classId}.${planId}.seats[${index}] does not match a student.`);
+  if (!student) {
+    invalid(`seatPlansByClass.${classId}.${planId}.seats[${index}] references a missing student.`);
   }
 
   return value;

@@ -89,6 +89,30 @@ describe("cloud backup Firestore rules", () => {
     await assertFails(setDoc(doc(db, "users", "owner", "backups", "secondary"), validBackup()));
   });
 
+  it("denies an owner get outside the primary backup path", async () => {
+    const reference = doc(
+      testEnvironment.authenticatedContext("owner").firestore(),
+      "users",
+      "owner",
+      "backups",
+      "secondary",
+    );
+
+    await assertFails(getDoc(reference));
+  });
+
+  it("denies an owner delete outside the primary backup path", async () => {
+    const reference = doc(
+      testEnvironment.authenticatedContext("owner").firestore(),
+      "users",
+      "owner",
+      "backups",
+      "secondary",
+    );
+
+    await assertFails(deleteDoc(reference));
+  });
+
   it.each([
     ["unexpected metadata", validBackup({ extra: true })],
     ["unsupported schema", validBackup({ schemaVersion: 3 })],
@@ -97,6 +121,16 @@ describe("cloud backup Firestore rules", () => {
     ["oversized payload", validBackup({ payload: "x".repeat(900 * 1024 + 1) })],
   ])("denies %s", async (_label, backup) => {
     await assertFails(setDoc(backupReference("owner"), backup));
+  });
+
+  it("denies a new schema v1 backup write", async () => {
+    await assertFails(
+      setDoc(backupReference("owner"), {
+        schemaVersion: 1,
+        savedAt: "2026-04-15T12:00:00.000Z",
+        appData: { version: 1, classes: [], studentsByClass: {}, seatPlansByClass: {}, preferences: { language: "ko" } },
+      }),
+    );
   });
 
   it("allows an owner to read a legacy schema v1 object seeded with rules disabled", async () => {

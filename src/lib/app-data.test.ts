@@ -321,6 +321,73 @@ describe("cloud backup data boundary", () => {
     );
   });
 
+  it("uploads historical seat snapshots after the current student name and gender change", async () => {
+    const appData = cloneStrictAppData();
+    appData.studentsByClass["class-alpha"][0].name = "Renamed";
+    appData.studentsByClass["class-alpha"][0].gender = "male";
+    firebaseTestState.setDoc.mockResolvedValue(undefined);
+
+    await expect(uploadCloudBackup("owner", appData as never)).resolves.toBeUndefined();
+    expect(firebaseTestState.setDoc).toHaveBeenCalledOnce();
+    expect(
+      JSON.parse(firebaseTestState.setDoc.mock.calls[0][1].payload).seatPlansByClass["class-alpha"][0]
+        .seats[0],
+    ).toMatchObject({
+      studentId: "student-one",
+      studentName: "One",
+      gender: "female",
+    });
+  });
+
+  it("reads a legacy historical seat snapshot after the current student changes", async () => {
+    const legacy = cloneStrictAppData();
+    legacy.version = 1;
+    delete legacy.preferences.timerMinutes;
+    legacy.studentsByClass["class-alpha"][0].name = "Renamed";
+    legacy.studentsByClass["class-alpha"][0].gender = "male";
+    firebaseTestState.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ schemaVersion: 1, savedAt: "2026-04-15T12:00:00.000Z", appData: legacy }),
+    });
+
+    const backup = await downloadCloudBackup("owner", "en");
+
+    expect(backup).toMatchObject({ schemaVersion: 1 });
+    expect(backup?.appData.seatPlansByClass["class-alpha"][0].seats[0]).toMatchObject({
+      studentId: "student-one",
+      studentName: "One",
+      gender: "female",
+    });
+  });
+
+  it("uploads fully anonymized historical seats after permanent student deletion", async () => {
+    const appData = cloneStrictAppData();
+    appData.studentsByClass["class-alpha"] = appData.studentsByClass["class-alpha"].filter(
+      (student) => student.id !== "student-one",
+    );
+    appData.seatPlansByClass["class-alpha"].forEach((plan) => {
+      plan.seats[0].studentId = null;
+      plan.seats[0].studentName = null;
+      plan.seats[0].gender = null;
+    });
+    firebaseTestState.setDoc.mockResolvedValue(undefined);
+
+    await expect(uploadCloudBackup("owner", appData as never)).resolves.toBeUndefined();
+  });
+
+  it.each([
+    ["a name without a student id", (data: ReturnType<typeof cloneStrictAppData>) => { data.seatPlansByClass["class-alpha"][0].seats[0].studentId = null; }],
+    ["a missing snapshot name", (data: ReturnType<typeof cloneStrictAppData>) => { data.seatPlansByClass["class-alpha"][0].seats[0].studentName = null; }],
+    ["an invalid snapshot gender", (data: ReturnType<typeof cloneStrictAppData>) => { data.seatPlansByClass["class-alpha"][0].seats[0].gender = "unknown"; }],
+  ])("rejects malformed occupied seats with %s", async (_label, mutate) => {
+    const malformed = cloneStrictAppData();
+    mutate(malformed);
+
+    await expect(uploadCloudBackup("owner", malformed as never)).rejects.toMatchObject({
+      name: "CloudBackupValidationError",
+    });
+  });
+
   it("rejects corrupt serialized payloads and metadata mismatches on download", async () => {
     firebaseTestState.getDoc.mockResolvedValue({
       exists: () => true,
@@ -334,6 +401,14 @@ describe("cloud backup data boundary", () => {
     firebaseTestState.getDoc.mockResolvedValue({
       exists: () => true,
       data: () => ({ schemaVersion: 2, savedAt: "2026-04-15T12:00:00.000Z", appDataVersion: 2, timerMinutes: 6, payload }),
+    });
+    await expect(downloadCloudBackup("owner", "ko")).rejects.toMatchObject({
+      name: "CloudBackupValidationError",
+    });
+
+    firebaseTestState.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ schemaVersion: 2, savedAt: "2026-04-15T12:00:00.000Z", appDataVersion: 1, payload }),
     });
     await expect(downloadCloudBackup("owner", "ko")).rejects.toMatchObject({
       name: "CloudBackupValidationError",
@@ -365,5 +440,21 @@ describe("cloud backup data boundary", () => {
         limit: MAX_CLOUD_BACKUP_BYTES,
       }),
     );
+  });
+
+  it.each([
+    ["a duplicate class id", (data: ReturnType<typeof cloneStrictAppData>) => { data.classes[2].id = "class-beta"; }],
+    ["a duplicate student id", (data: ReturnType<typeof cloneStrictAppData>) => { data.studentsByClass["class-alpha"][2].id = "student-two"; }],
+    ["a duplicate plan id", (data: ReturnType<typeof cloneStrictAppData>) => { data.seatPlansByClass["class-alpha"][2].id = "plan-two"; }],
+    ["a duplicate seat id", (data: ReturnType<typeof cloneStrictAppData>) => { data.seatPlansByClass["class-alpha"][0].seats[1].seatId = "r1-p1-left"; }],
+    ["a missing studentsByClass key", (data: ReturnType<typeof cloneStrictAppData>) => { delete data.studentsByClass["class-beta"]; }],
+    ["a missing seatPlansByClass key", (data: ReturnType<typeof cloneStrictAppData>) => { delete data.seatPlansByClass["class-beta"]; }],
+  ])("rejects %s", async (_label, mutate) => {
+    const malformed = cloneStrictAppData();
+    mutate(malformed);
+
+    await expect(uploadCloudBackup("owner", malformed as never)).rejects.toMatchObject({
+      name: "CloudBackupValidationError",
+    });
   });
 });
