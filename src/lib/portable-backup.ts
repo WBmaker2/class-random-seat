@@ -1,4 +1,5 @@
 import { normalizeAppData } from "./app-data";
+import { isRealDateString } from "./date";
 import { StrictAppDataValidationError, validateStrictAppData } from "./strict-app-data";
 import { Language, LocalAppData } from "./types";
 
@@ -74,8 +75,7 @@ export function parsePortableBackup(raw: string, fallbackLanguage: Language): Po
 
     if (
       !hasExactKeys(parsed, ["schemaVersion", "savedAt", "appData"]) ||
-      typeof parsed.savedAt !== "string" ||
-      !parsed.savedAt.trim()
+      !isRealDateString(parsed.savedAt)
     ) {
       throw new PortableBackupParseError("malformed-backup");
     }

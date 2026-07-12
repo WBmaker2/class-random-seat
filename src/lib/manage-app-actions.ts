@@ -1,5 +1,11 @@
 import { normalizeAppData } from "@/lib/app-data";
-import { clearRecoveryAppData, loadRecoveryAppData, saveRecoveryAppData } from "@/lib/local-app-data";
+import {
+  clearRecoveryAppData,
+  loadRecoveryAppData,
+  readRecoveryAppData,
+  RecoverySnapshotReadResult,
+  saveRecoveryAppData,
+} from "@/lib/local-app-data";
 import { CloudBackupEnvelope, Language, LocalAppData, PersistenceResult } from "@/lib/types";
 
 export function buildRestoredAppData(backup: CloudBackupEnvelope): LocalAppData {
@@ -124,6 +130,40 @@ export function createRecoverySnapshot(data: LocalAppData): PersistenceResult {
 
 export function restoreRecoverySnapshot(language: Language): LocalAppData | null {
   return loadRecoveryAppData(language);
+}
+
+type RecoverySnapshotReader = () => RecoverySnapshotReadResult;
+type RecoverySnapshotWriter = (data: LocalAppData) => PersistenceResult;
+
+export function scrubRecoverySnapshotForDestructiveUpdate(
+  readRecovery: RecoverySnapshotReader,
+  saveRecovery: RecoverySnapshotWriter,
+  updater: (current: LocalAppData) => LocalAppData,
+): { ok: boolean; recoveryPresent?: boolean } {
+  const recovery = readRecovery();
+
+  if (recovery.status === "missing") {
+    return { ok: true, recoveryPresent: false };
+  }
+
+  if (recovery.status !== "available") {
+    return { ok: false };
+  }
+
+  const persisted = saveRecovery(updater(recovery.appData));
+
+  return persisted.ok ? { ok: true, recoveryPresent: true } : { ok: false };
+}
+
+export function scrubStoredRecoveryForDestructiveUpdate(
+  updater: (current: LocalAppData) => LocalAppData,
+  language: Language,
+) {
+  return scrubRecoverySnapshotForDestructiveUpdate(
+    () => readRecoveryAppData(language),
+    saveRecoveryAppData,
+    updater,
+  );
 }
 
 type OneShotRecoveryResult =

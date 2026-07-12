@@ -1,6 +1,7 @@
 import { doc, getDoc, setDoc } from "firebase/firestore";
 
-import { normalizeAppData } from "@/lib/app-data";
+import { anonymizeOrphanedSeatAssignments, normalizeAppData } from "@/lib/app-data";
+import { isRealDateString } from "@/lib/date";
 import { getFirebaseDb } from "@/lib/firebase/client";
 import {
   StrictAppDataValidationError,
@@ -34,10 +35,6 @@ export class CloudBackupValidationError extends Error {
 
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isNonEmptyString(value: unknown): value is string {
-  return typeof value === "string" && value.trim().length > 0;
 }
 
 function isIntegerInRange(value: unknown, minimum: number, maximum: number) {
@@ -123,6 +120,10 @@ function toCloudBackupEnvelope(
   };
 }
 
+function validateLegacyAppData(raw: unknown): ValidatedAppData {
+  return validateAppData(anonymizeOrphanedSeatAssignments(raw));
+}
+
 function parseSerializedBackup(raw: unknown, fallbackLanguage: Language): CloudBackupEnvelope {
   if (
     !isRecord(raw) ||
@@ -132,7 +133,7 @@ function parseSerializedBackup(raw: unknown, fallbackLanguage: Language): CloudB
       ["schemaVersion", "savedAt", "appDataVersion", "payload"],
     ) ||
     raw.schemaVersion !== CLOUD_BACKUP_SCHEMA_VERSION ||
-    !isNonEmptyString(raw.savedAt) ||
+    !isRealDateString(raw.savedAt) ||
     (raw.appDataVersion !== 1 && raw.appDataVersion !== 2) ||
     ("timerMinutes" in raw && !isIntegerInRange(raw.timerMinutes, 1, 99)) ||
     typeof raw.payload !== "string"
@@ -165,16 +166,36 @@ function parseLegacyBackup(raw: unknown, fallbackLanguage: Language): CloudBacku
     !isRecord(raw) ||
     !hasExactKeys(raw, ["schemaVersion", "savedAt", "appData"]) ||
     raw.schemaVersion !== 1 ||
-    !isNonEmptyString(raw.savedAt)
+    !isRealDateString(raw.savedAt)
   ) {
     invalid("Legacy cloud backup metadata is invalid.");
   }
 
-  return toCloudBackupEnvelope(1, raw.savedAt, validateAppData(raw.appData), fallbackLanguage);
+  return toCloudBackupEnvelope(1, raw.savedAt, validateLegacyAppData(raw.appData), fallbackLanguage);
+}
+
+function parseMergeBaseLegacyBackup(raw: unknown, fallbackLanguage: Language): CloudBackupEnvelope {
+  if (
+    !isRecord(raw) ||
+    !hasExactKeys(raw, ["appData", "updatedAt"]) ||
+    !isRealDateString(raw.updatedAt)
+  ) {
+    invalid("Legacy cloud backup metadata is invalid.");
+  }
+
+  return toCloudBackupEnvelope(1, raw.updatedAt, validateLegacyAppData(raw.appData), fallbackLanguage);
 }
 
 function parseCloudBackup(raw: unknown, fallbackLanguage: Language): CloudBackupEnvelope {
-  if (!isRecord(raw) || typeof raw.schemaVersion !== "number") {
+  if (!isRecord(raw)) {
+    invalid("Cloud backup metadata is invalid.");
+  }
+
+  if (hasExactKeys(raw, ["appData", "updatedAt"])) {
+    return parseMergeBaseLegacyBackup(raw, fallbackLanguage);
+  }
+
+  if (typeof raw.schemaVersion !== "number") {
     invalid("Cloud backup metadata is invalid.");
   }
 

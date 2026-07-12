@@ -46,6 +46,9 @@ export function HomeApp() {
     setSelectedClassId,
     selectedSeatPlanId,
     setSelectedSeatPlanId,
+    persistenceError,
+    clearPersistenceError,
+    flushPersistence,
   } = usePersistedAppData();
   const [pickerGender, setPickerGender] = useState<PickerGenderFilter>("all");
   const [pickerCount, setPickerCount] = useState<PickerDrawCount>(1);
@@ -261,6 +264,15 @@ export function HomeApp() {
     setLanguage(nextLanguage);
   };
 
+  const handleRetryPersistence = () => {
+    const result = flushPersistence();
+
+    if (result?.ok) {
+      clearPersistenceError();
+      setStatusMessage(t("persistenceRetrySuccess"));
+    }
+  };
+
   const handleSelectClass = (classId: string) => {
     clearMessages();
     setSelectedClassId(classId);
@@ -394,6 +406,24 @@ export function HomeApp() {
             </div>
           ) : null}
         </div>
+
+        {persistenceError ? (
+          <section className={clsx(styles.status, styles.statusError, styles.persistenceWarning)} data-testid="persistence-warning" role="alert">
+            <p className={styles.muted}>
+              {persistenceError === "quota-exceeded"
+                ? t("persistenceQuotaWarning")
+                : t("persistenceUnavailableWarning")}
+            </p>
+            <div className={styles.inlineActions}>
+              <button className={styles.ghostButton} onClick={handleRetryPersistence} type="button">
+                {t("persistenceRetry")}
+              </button>
+              <Link className={styles.ghostButton} href="/manage?section=backup">
+                {t("openBackup")}
+              </Link>
+            </div>
+          </section>
+        ) : null}
 
         <SeatPlanSection
           classes={classes}

@@ -96,6 +96,15 @@ describe("validateStrictAppData", () => {
     ["an inconsistent historical empty seat", (data: ReturnType<typeof createStrictAppData>) => {
       data.seatPlansByClass["class-alpha"][0].seats[1].studentName = "Leaked name";
     }],
+    ["a non-existent calendar date", (data: ReturnType<typeof createStrictAppData>) => {
+      data.classes[0].createdAt = "2026-02-30T00:00:00.000Z";
+    }],
+    ["an invalid nested student timestamp", (data: ReturnType<typeof createStrictAppData>) => {
+      data.studentsByClass["class-alpha"][0].updatedAt = "not-a-date";
+    }],
+    ["an invalid optional preference timestamp", (data: ReturnType<typeof createStrictAppData>) => {
+      data.preferences.lastRestoreAt = "2026-13-01T00:00:00.000Z";
+    }],
   ])("rejects %s instead of normalizing it away", (_label, corrupt) => {
     const data = createStrictAppData();
     corrupt(data);

@@ -69,6 +69,18 @@ describe("portable backups", () => {
     ).toThrow(PortableBackupParseError);
   });
 
+  it.each(["not-a-date", "2026-02-30T12:00:00.000Z"]) (
+    "rejects a portable backup with invalid savedAt %s",
+    (savedAt) => {
+      expect(() =>
+        parsePortableBackup(
+          JSON.stringify({ schemaVersion: 1, savedAt, appData: createEmptyAppData("ko") }),
+          "ko",
+        ),
+      ).toThrow(PortableBackupParseError);
+    },
+  );
+
   it.each(["version", "classes", "studentsByClass", "seatPlansByClass", "preferences"])(
     "requires envelope app data to include %s",
     (missingField) => {

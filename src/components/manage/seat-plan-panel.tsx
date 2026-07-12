@@ -1,6 +1,7 @@
 import clsx from "clsx";
 import { SeatGrid } from "@/components/shared-app-ui";
 import styles from "@/components/dashboard-app.module.css";
+import { formatDisplayDate } from "@/lib/date";
 import { Translation } from "@/lib/i18n";
 import { getSeatCapacity } from "@/lib/layout";
 import {
@@ -40,13 +41,6 @@ type SeatPlanPanelProps = {
   students: StudentRecord[];
   t: Translation;
 };
-
-function formatDate(value: string, language: Language) {
-  return new Intl.DateTimeFormat(language === "ko" ? "ko-KR" : "en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
 
 function formatSeatDescription(
   seat: Pick<SeatAssignment, "row" | "pair" | "side" | "studentName">,
@@ -199,7 +193,7 @@ export function SeatPlanPanel({
                       </span>
                     </div>
                     <div className={styles.itemMeta}>
-                      {t("generatedAt")} {formatDate(seatPlan.createdAt, language)}
+                      {t("generatedAt")} {formatDisplayDate(seatPlan.createdAt, language)}
                     </div>
                   </button>
                   <button

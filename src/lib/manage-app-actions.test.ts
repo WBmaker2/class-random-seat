@@ -12,6 +12,7 @@ import {
   removeSeatPlan,
   removeStudentPermanently,
   removeStudentFromClass,
+  scrubRecoverySnapshotForDestructiveUpdate,
   restoreRecoverySnapshot,
   resolveDialogFocusTarget,
   withCloudBackupTimestamp,
@@ -319,6 +320,104 @@ describe("manage-app-actions", () => {
     expect(succeeded).toMatchObject({ ok: true, recoveryConsumed: true });
     expect(events).toEqual(["persist", "persist", "apply", "consume"]);
     expect(storage.getItem("class-random-seat-app-data-recovery")).toBeNull();
+  });
+
+  it("scrubs every destructive change from an existing recovery snapshot before the primary delete", () => {
+    const recovery = {
+      ...createEmptyAppData("ko"),
+      classes: [createClassroom()],
+      studentsByClass: { "class-alpha": [createStudent()] },
+      seatPlansByClass: {
+        "class-alpha": [
+          {
+            id: "seatplan-alpha",
+            title: "Snapshot",
+            assignmentMode: "random" as const,
+            layoutTemplate: { rows: 1, pairsPerRow: 1 },
+            seats: [
+              { seatId: "r1-p1-left", row: 1, pair: 1, side: "left" as const, studentId: "student-alpha", studentName: "Kim", gender: "male" as const },
+              { seatId: "r1-p1-right", row: 1, pair: 1, side: "right" as const, studentId: null, studentName: null, gender: null },
+            ],
+            createdAt: "2026-01-01T00:00:00.000Z",
+            updatedAt: "2026-01-01T00:00:00.000Z",
+          },
+        ],
+      },
+      preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+    };
+    let saved: typeof recovery | null = null;
+
+    const result = scrubRecoverySnapshotForDestructiveUpdate(
+      () => ({ status: "available" as const, appData: recovery }),
+      (next) => {
+        saved = next as typeof recovery;
+        return { ok: true, bytes: 1 };
+      },
+      (snapshot) => removeStudentPermanently(snapshot, "class-alpha", "student-alpha"),
+    );
+
+    expect(result).toEqual({ ok: true, recoveryPresent: true });
+    expect(saved?.studentsByClass["class-alpha"]).toEqual([]);
+    expect(saved?.seatPlansByClass["class-alpha"][0].seats[0]).toMatchObject({
+      studentId: null,
+      studentName: null,
+      gender: null,
+    });
+  });
+
+  it.each([
+    ["class", (snapshot: ReturnType<typeof createEmptyAppData>) => removeClassroom(snapshot, "class-alpha")],
+    ["seat plan", (snapshot: ReturnType<typeof createEmptyAppData>) => removeSeatPlan(snapshot, "class-alpha", "seatplan-alpha")],
+  ])("persists a %s delete to the recovery snapshot before allowing the primary delete", (_label, deleteFromSnapshot) => {
+    const recovery = {
+      ...createEmptyAppData("ko"),
+      classes: [createClassroom()],
+      studentsByClass: { "class-alpha": [createStudent()] },
+      seatPlansByClass: { "class-alpha": [] },
+      preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+    };
+    let saved: typeof recovery | null = null;
+
+    const result = scrubRecoverySnapshotForDestructiveUpdate(
+      () => ({ status: "available" as const, appData: recovery }),
+      (next) => {
+        saved = next as typeof recovery;
+        return { ok: true, bytes: 1 };
+      },
+      deleteFromSnapshot,
+    );
+
+    expect(result).toEqual({ ok: true, recoveryPresent: true });
+    if (_label === "class") {
+      expect(saved?.classes).toEqual([]);
+    } else {
+      expect(saved?.seatPlansByClass["class-alpha"]).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["corrupted recovery", () => ({ status: "invalid" as const })],
+    ["unavailable recovery storage", () => ({ status: "storage-unavailable" as const })],
+  ])("blocks a destructive change when %s cannot be safely scrubbed", (_label, readRecovery) => {
+    const persistPrimary = vi.fn();
+    const result = scrubRecoverySnapshotForDestructiveUpdate(
+      readRecovery,
+      () => ({ ok: true, bytes: 1 }),
+      (snapshot) => removeClassroom(snapshot, "class-alpha"),
+    );
+
+    expect(result).toEqual({ ok: false });
+    expect(persistPrimary).not.toHaveBeenCalled();
+  });
+
+  it("blocks a destructive change when the scrubbed recovery cannot be persisted", () => {
+    const result = scrubRecoverySnapshotForDestructiveUpdate(
+      () => ({ status: "available" as const, appData: createEmptyAppData("ko") }),
+      () => ({ ok: false as const, code: "quota-exceeded" as const }),
+      (snapshot) => removeSeatPlan(snapshot, "class-alpha", "seatplan-alpha"),
+    );
+
+    expect(result).toEqual({ ok: false });
   });
 
   it("falls back to a safe focus target when the original trigger was removed", () => {

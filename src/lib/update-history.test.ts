@@ -15,7 +15,19 @@ describe("UPDATE_HISTORY", () => {
       ["2026-07-12", "v1.0.8"],
       ["2026-07-12", "v1.0.8"],
       ["2026-07-12", "v1.1.0"],
+      ["2026-07-12", "v1.1.0"],
     ]);
+  });
+
+  it("records the 1.1.0 integration hardening details in both languages", () => {
+    const entry = UPDATE_HISTORY.entries.at(-1);
+
+    expect(entry).toMatchObject({
+      date: "2026-07-12",
+      version: "v1.1.0",
+      ko: expect.stringContaining("레거시 백업"),
+      en: expect.stringContaining("legacy backup"),
+    });
   });
 
   it("keeps entries in chronological order with the latest entry matching latestImprovedAt", () => {

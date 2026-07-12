@@ -1,64 +1,16 @@
-import { ReactNode, RefObject, useEffect, useRef } from "react";
+import { ReactNode, RefObject, useRef } from "react";
+import { createPortal } from "react-dom";
 import clsx from "clsx";
 import { SeatGrid, StatCard } from "@/components/shared-app-ui";
 import styles from "@/components/dashboard-app.module.css";
+import { useModalEnvironment } from "@/components/use-modal-environment";
 import { Translation } from "@/lib/i18n";
 import { getSeatCapacity } from "@/lib/layout";
 import { ClassDraft } from "@/lib/types";
 
-const FOCUSABLE_SELECTOR =
-  'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])';
-
-function getFocusableElements(container: HTMLElement | null) {
-  if (!container) {
-    return [];
-  }
-
-  return Array.from(container.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
-    (element) => !element.hasAttribute("disabled") && element.tabIndex !== -1,
-  );
-}
-
-function useDialogKeyboard(onClose: () => void, initialFocusRef: RefObject<HTMLElement | null>) {
+function useManagedDialog(onClose: () => void, initialFocusRef: RefObject<HTMLElement | null>) {
   const dialogRef = useRef<HTMLDivElement | null>(null);
-
-  useEffect(() => {
-    const dialog = dialogRef.current;
-    const focusTimer = window.setTimeout(() => initialFocusRef.current?.focus(), 0);
-
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
-        event.preventDefault();
-        onClose();
-        return;
-      }
-
-      if (event.key !== "Tab") {
-        return;
-      }
-
-      const focusable = getFocusableElements(dialog);
-      const first = focusable[0];
-      const last = focusable.at(-1);
-
-      if (!first || !last) {
-        event.preventDefault();
-      } else if (event.shiftKey && document.activeElement === first) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && document.activeElement === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-
-    document.addEventListener("keydown", handleKeyDown);
-
-    return () => {
-      window.clearTimeout(focusTimer);
-      document.removeEventListener("keydown", handleKeyDown);
-    };
-  }, [initialFocusRef, onClose]);
+  useModalEnvironment({ dialogRef, initialFocusRef, onClose, open: true });
 
   return dialogRef;
 }
@@ -74,9 +26,9 @@ type ClassDialogProps = {
 
 export function ClassDialog({ draft, mode, onClose, onDraftChange, onSave, t }: ClassDialogProps) {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
-  const dialogRef = useDialogKeyboard(onClose, cancelRef);
+  const dialogRef = useManagedDialog(onClose, cancelRef);
 
-  return (
+  const dialog = (
     <div className={styles.dialogBackdrop} onClick={onClose}>
       <div
         aria-describedby="class-dialog-description"
@@ -202,6 +154,8 @@ export function ClassDialog({ draft, mode, onClose, onDraftChange, onSave, t }: 
       </div>
     </div>
   );
+
+  return typeof document === "undefined" ? dialog : createPortal(dialog, document.body);
 }
 
 type ConfirmationDialogProps = {
@@ -224,9 +178,9 @@ export function ConfirmationDialog({
   title,
 }: ConfirmationDialogProps) {
   const cancelRef = useRef<HTMLButtonElement | null>(null);
-  const dialogRef = useDialogKeyboard(onClose, cancelRef);
+  const dialogRef = useManagedDialog(onClose, cancelRef);
 
-  return (
+  const dialog = (
     <div className={styles.dialogBackdrop} onClick={onClose}>
       <div
         aria-describedby="confirm-dialog-description"
@@ -259,4 +213,6 @@ export function ConfirmationDialog({
       </div>
     </div>
   );
+
+  return typeof document === "undefined" ? dialog : createPortal(dialog, document.body);
 }

@@ -360,6 +360,40 @@ describe("usePersistedAppData", () => {
     expect(latestSnapshot?.persistenceError).toBe("storage-unavailable");
   });
 
+  it("reports a debounced selection save failure until a later retry succeeds", async () => {
+    vi.useFakeTimers();
+    const persistedAppData = createPersistedAppData("ko");
+    testState.loadLocalAppDataMock.mockReturnValue(persistedAppData);
+    testState.saveLocalAppDataMock.mockReturnValue({ ok: false, code: "storage-unavailable" });
+
+    function Harness() {
+      const persisted = usePersistedAppData();
+      latestSnapshot = { ...persisted, language: testState.currentLanguage, setLanguage: setMockLanguage };
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    await act(async () => {
+      latestSnapshot?.setSelectedClassId("class-alpha");
+      latestSnapshot?.setAppData((current) => ({
+        ...current,
+        preferences: { ...current.preferences, recentClassId: "class-alpha" },
+      }));
+      vi.advanceTimersByTime(200);
+    });
+
+    expect(latestSnapshot?.persistenceError).toBe("storage-unavailable");
+    expect(latestSnapshot?.flushPersistence()).toEqual({ ok: false, code: "storage-unavailable" });
+
+    testState.saveLocalAppDataMock.mockReturnValue({ ok: true, bytes: 10 });
+    await act(async () => {
+      expect(latestSnapshot?.flushPersistence()).toEqual({ ok: true, bytes: 10 });
+    });
+    expect(latestSnapshot?.persistenceError).toBeNull();
+  });
+
   it("does not apply a critical update when immediate persistence fails, then applies it after retry succeeds", async () => {
     const persistedAppData = createPersistedAppData("ko");
     const nextData = {

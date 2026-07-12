@@ -8,6 +8,7 @@ import {
   SeatPlanRecord,
   StudentRecord,
 } from "./types";
+import { isRealDateString } from "./date";
 
 const CURRENT_APP_DATA_VERSION = 2;
 const DEFAULT_TIMER_MINUTES = 5;
@@ -21,6 +22,10 @@ type UnknownRecord = Record<string, unknown>;
 
 function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
 }
 
 function isLanguage(value: unknown): value is Language {
@@ -94,6 +99,57 @@ function isSeatPlanRecord(value: unknown): value is SeatPlanRecord {
   );
 }
 
+export function anonymizeOrphanedSeatAssignments(raw: unknown): unknown {
+  if (!isRecord(raw) || !isRecord(raw.studentsByClass) || !isRecord(raw.seatPlansByClass)) {
+    return raw;
+  }
+
+  const rawStudentsByClass = raw.studentsByClass;
+
+  return {
+    ...raw,
+    seatPlansByClass: Object.fromEntries(
+      Object.entries(raw.seatPlansByClass).map(([classId, plans]) => {
+        const roster = Array.isArray(rawStudentsByClass[classId]) ? rawStudentsByClass[classId] : [];
+        const studentIds = new Set(
+          roster
+            .filter(isRecord)
+            .map((student) => student.id)
+            .filter(isNonEmptyString),
+        );
+        const sanitizedPlans = Array.isArray(plans)
+          ? plans.map((plan) => {
+              if (!isRecord(plan) || !Array.isArray(plan.seats)) {
+                return plan;
+              }
+
+              return {
+                ...plan,
+                seats: plan.seats.map((seat) => {
+                  if (!isRecord(seat)) {
+                    return seat;
+                  }
+
+                  const occupied =
+                    isNonEmptyString(seat.studentId) &&
+                    studentIds.has(seat.studentId) &&
+                    isNonEmptyString(seat.studentName) &&
+                    (seat.gender === "male" || seat.gender === "female");
+
+                  return occupied
+                    ? seat
+                    : { ...seat, studentId: null, studentName: null, gender: null };
+                }),
+              };
+            })
+          : plans;
+
+        return [classId, sanitizedPlans];
+      }),
+    ),
+  };
+}
+
 function normalizeClasses(rawClasses: unknown): ClassroomRecord[] {
   if (!Array.isArray(rawClasses)) {
     return [];
@@ -121,13 +177,27 @@ function normalizeStudentsByClass(
 function normalizeSeatPlansByClass(
   rawSeatPlansByClass: unknown,
   classes: ClassroomRecord[],
+  studentsByClass: Record<string, StudentRecord[]>,
 ): Record<string, SeatPlanRecord[]> {
   const record = isRecord(rawSeatPlansByClass) ? rawSeatPlansByClass : {};
 
   return Object.fromEntries(
     classes.map((classroom) => {
       const rawSeatPlans = record[classroom.id];
-      const seatPlans = Array.isArray(rawSeatPlans) ? rawSeatPlans.filter(isSeatPlanRecord) : [];
+      const studentIds = new Set((studentsByClass[classroom.id] ?? []).map((student) => student.id));
+      const seatPlans = Array.isArray(rawSeatPlans)
+        ? rawSeatPlans.filter(isSeatPlanRecord).map((seatPlan) => ({
+            ...seatPlan,
+            seats: seatPlan.seats.map((seat) =>
+              studentIds.has(seat.studentId ?? "") &&
+              typeof seat.studentId === "string" &&
+              typeof seat.studentName === "string" &&
+              (seat.gender === "male" || seat.gender === "female")
+                ? seat
+                : { ...seat, studentId: null, studentName: null, gender: null },
+            ),
+          }))
+        : [];
 
       return [classroom.id, seatPlans];
     }),
@@ -163,8 +233,8 @@ function normalizePreferences(
     classes,
     isString(preferences.recentClassId) ? preferences.recentClassId : undefined,
   );
-  const lastBackupAt = isString(preferences.lastBackupAt) ? preferences.lastBackupAt : undefined;
-  const lastRestoreAt = isString(preferences.lastRestoreAt) ? preferences.lastRestoreAt : undefined;
+  const lastBackupAt = isRealDateString(preferences.lastBackupAt) ? preferences.lastBackupAt : undefined;
+  const lastRestoreAt = isRealDateString(preferences.lastRestoreAt) ? preferences.lastRestoreAt : undefined;
   const timerMinutes =
     typeof preferences.timerMinutes === "number" && Number.isFinite(preferences.timerMinutes)
       ? Math.min(99, Math.max(1, Math.round(preferences.timerMinutes)))
@@ -199,7 +269,7 @@ export function normalizeAppData(raw: unknown, fallbackLanguage: Language): Loca
 
   const classes = normalizeClasses(raw.classes);
   const studentsByClass = normalizeStudentsByClass(raw.studentsByClass, classes);
-  const seatPlansByClass = normalizeSeatPlansByClass(raw.seatPlansByClass, classes);
+  const seatPlansByClass = normalizeSeatPlansByClass(raw.seatPlansByClass, classes, studentsByClass);
 
   const normalizedClasses = classes.map((classroom) => {
     const lastViewedSeatPlanId = normalizeLastViewedSeatPlanId(

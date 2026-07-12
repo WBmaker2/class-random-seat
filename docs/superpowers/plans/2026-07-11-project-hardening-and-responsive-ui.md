@@ -37,7 +37,7 @@
 - Produces: Node 24 runtime contract, patched production dependency graph, single-run CI workflow with cancellation.
 - Consumes: Existing `npm run verify` command.
 
-- [ ] **Step 1: Capture the failing security baseline**
+- [x] **Step 1: Capture the failing security baseline**
 
 Run:
 
@@ -47,7 +47,7 @@ npm audit --omit=dev
 
 Expected: non-zero exit with at least one high or critical production advisory.
 
-- [ ] **Step 2: Upgrade the runtime dependency set**
+- [x] **Step 2: Upgrade the runtime dependency set**
 
 Update direct dependencies to mutually compatible current stable releases that remove all high and critical production advisories. Start with these registry-verified targets and adjust only when peer requirements demand it:
 
@@ -68,7 +68,7 @@ Update direct dependencies to mutually compatible current stable releases that r
 
 Write `24` to `.nvmrc`, regenerate `package-lock.json` with `npm install`, and fix only migration errors required by the new versions.
 
-- [ ] **Step 3: Align CI and local build tracing**
+- [x] **Step 3: Align CI and local build tracing**
 
 Set `actions/setup-node` to Node 24. Restrict push verification to `main`, keep `pull_request`, and add:
 
@@ -87,7 +87,7 @@ Add an audit step after install:
 
 Set `outputFileTracingRoot` in `next.config.ts` to the project directory so linked worktree builds do not infer the parent lockfile.
 
-- [ ] **Step 4: Verify the dependency baseline**
+- [x] **Step 4: Verify the dependency baseline**
 
 Run:
 
@@ -100,7 +100,7 @@ npm run build
 
 Expected: audit has no high or critical findings; all commands exit 0 with no build-root warning.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add package.json package-lock.json .nvmrc .github/workflows/ci.yml next.config.ts
@@ -124,7 +124,7 @@ git commit -m "chore: secure runtime and release baseline"
 - Produces: `PersistenceResult`, `saveLocalAppData()`, `createPortableBackup()`, `parsePortableBackup()`, `LOCAL_RECOVERY_DATA_KEY`, and hook fields `persistenceError`, `clearPersistenceError`, `flushPersistence`.
 - Consumes: Existing `normalizeAppData()` and cloud envelope shape.
 
-- [ ] **Step 1: Write failing migration and storage-error tests**
+- [x] **Step 1: Write failing migration and storage-error tests**
 
 Add tests proving:
 
@@ -141,7 +141,7 @@ Also test that a quota exception returns `code: "quota-exceeded"` rather than th
 
 Run the focused tests and confirm RED because version 2, injectable storage, and result types do not exist.
 
-- [ ] **Step 2: Add explicit version-1 to version-2 normalization**
+- [x] **Step 2: Add explicit version-1 to version-2 normalization**
 
 Use these contracts:
 
@@ -162,7 +162,7 @@ export interface AppPreferences {
 
 Set current app-data version to `2`, clamp `timerMinutes` to integer `1..99`, and default legacy data to `5`.
 
-- [ ] **Step 3: Make persistence non-throwing and observable**
+- [x] **Step 3: Make persistence non-throwing and observable**
 
 Implement:
 
@@ -175,7 +175,7 @@ export function saveLocalAppData(
 
 Serialize once, calculate UTF-8 bytes, catch quota and storage access errors, and return a result. Update `usePersistedAppData` to debounce writes by 200ms, flush on `pagehide`, expose the last persistence error, and never crash render effects.
 
-- [ ] **Step 4: Add portable JSON backup helpers**
+- [x] **Step 4: Add portable JSON backup helpers**
 
 Implement:
 
@@ -192,7 +192,7 @@ export function parsePortableBackup(raw: string, fallbackLanguage: Language): Po
 
 Reject malformed JSON and unsupported envelope schemas with typed errors. Accept legacy raw `LocalAppData` and normalize it to version 2.
 
-- [ ] **Step 5: Verify focused and full unit suites**
+- [x] **Step 5: Verify focused and full unit suites**
 
 Run:
 
@@ -203,7 +203,7 @@ npm run test:unit
 
 Expected: all tests pass with RED/GREEN evidence recorded.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/lib/types.ts src/lib/app-data.ts src/lib/app-data.test.ts src/lib/local-app-data.ts src/lib/local-app-data.test.ts src/hooks/use-persisted-app-data.ts src/hooks/use-persisted-app-data.test.tsx src/lib/portable-backup.ts src/lib/portable-backup.test.ts
@@ -227,7 +227,7 @@ git commit -m "feat: make local persistence resilient"
 - Produces: `removeStudentPermanently()`, `removeClassroom()`, `removeSeatPlan()`, `createRecoverySnapshot()`, `restoreRecoverySnapshot()`, and backup-size guard.
 - Consumes: Task 2 version-2 data normalization and portable backup helpers.
 
-- [ ] **Step 1: Write failing lifecycle tests**
+- [x] **Step 1: Write failing lifecycle tests**
 
 Add tests proving permanent student deletion anonymizes every matching assignment:
 
@@ -243,7 +243,7 @@ expect(result.seatPlansByClass["class-a"][0].seats[0]).toMatchObject({
 
 Test class deletion removes all class-owned maps and selects a valid fallback. Test seat-plan deletion updates `lastViewedSeatPlanId`. Test restoring a cloud/import backup first writes current data to `LOCAL_RECOVERY_DATA_KEY`.
 
-- [ ] **Step 2: Implement lifecycle utilities**
+- [x] **Step 2: Implement lifecycle utilities**
 
 Use immutable helpers with these signatures:
 
@@ -255,11 +255,11 @@ export function createRecoverySnapshot(data: LocalAppData): PersistenceResult;
 export function restoreRecoverySnapshot(language: Language): LocalAppData | null;
 ```
 
-- [ ] **Step 3: Reduce Firebase to the documented backup-only surface**
+- [x] **Step 3: Reduce Firebase to the documented backup-only surface**
 
 Remove unused profile/class/student/seat-plan subscriptions and CRUD functions from `src/lib/firebase/data.ts`. Keep only cloud backup upload/download and shared normalization. Before upload, reject serialized backups above `900 * 1024` bytes with `CloudBackupTooLargeError`.
 
-- [ ] **Step 4: Simplify and test Firestore rules**
+- [x] **Step 4: Simplify and test Firestore rules**
 
 Rules must permit only authenticated owners to read/write:
 
@@ -271,7 +271,7 @@ Allow app-data versions `1` and `2`, allow optional `timerMinutes`, reject unsup
 
 Add `@firebase/rules-unit-testing` and a `test:rules` script. Emulator tests must cover owner read/write, foreign-user denial, malformed envelope denial, unsupported version denial, and valid legacy backup acceptance.
 
-- [ ] **Step 5: Verify lifecycle and rules**
+- [x] **Step 5: Verify lifecycle and rules**
 
 Run:
 
@@ -282,7 +282,7 @@ npm run test:rules
 
 Expected: all focused tests and all rules cases pass.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/lib/manage-app-actions.ts src/lib/manage-app-actions.test.ts src/lib/firebase/data.ts src/lib/app-data.test.ts firestore.rules tests/firestore/backup-rules.test.ts firebase.json package.json package-lock.json
@@ -304,7 +304,7 @@ git commit -m "feat: harden data lifecycle and backup rules"
 - Produces: `useClassroomTimer({ initialMinutes, onMinutesChange, onComplete })` and focused home section components.
 - Consumes: Task 2 persisted `timerMinutes` preference.
 
-- [ ] **Step 1: Write failing wall-clock timer tests**
+- [x] **Step 1: Write failing wall-clock timer tests**
 
 With fake timers, test:
 
@@ -318,7 +318,7 @@ expect(result.current.remainingSeconds).toBe(174);
 
 Also cover pause/resume, completion firing once, start at zero resetting to configured minutes, and minutes persistence callback.
 
-- [ ] **Step 2: Implement the timer hook using an end timestamp**
+- [x] **Step 2: Implement the timer hook using an end timestamp**
 
 The public interface is:
 
@@ -337,15 +337,15 @@ type ClassroomTimer = {
 
 Each tick computes remaining time from `endAt - Date.now()` rather than decrementing state. Listen to `visibilitychange` to refresh immediately after returning to the tab.
 
-- [ ] **Step 3: Extract home sections without changing behavior**
+- [x] **Step 3: Extract home sections without changing behavior**
 
 Move seat-plan rendering, random-picker rendering, and timer controls into the three named components. Keep stateful picker logic in `HomeApp` for this task; pass typed props. Replace inline timer state/effect with `useClassroomTimer` and update `appData.preferences.timerMinutes` through the hook callback.
 
-- [ ] **Step 4: Correct timer copy and input behavior**
+- [x] **Step 4: Correct timer copy and input behavior**
 
 Keep the local-mode copy because timer minutes are now persisted. Allow the number field to be temporarily empty while editing, clamp only on blur/submit, and disable pause when not running.
 
-- [ ] **Step 5: Verify**
+- [x] **Step 5: Verify**
 
 Run:
 
@@ -357,7 +357,7 @@ npm run lint
 
 Expected: timer tests and full unit suite pass with no warnings.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/hooks/use-classroom-timer.ts src/hooks/use-classroom-timer.test.tsx src/components/home src/components/home-app.tsx src/lib/i18n.ts
@@ -377,13 +377,13 @@ git commit -m "feat: make classroom timer accurate and persistent"
 - Produces: semantic `SeatGrid` with fixed row/pair geometry, horizontal mobile board viewport, visible focus treatment, reduced-motion behavior, and desktop/mobile smoke coverage.
 - Consumes: Existing `SeatGrid` props without breaking callers.
 
-- [ ] **Step 1: Write a failing mobile seat-geometry test**
+- [x] **Step 1: Write a failing mobile seat-geometry test**
 
 Seed a four-row, three-pair classroom at a `390x844` viewport. Assert all six seats in row 1 share one visual row group, the board viewport scrolls horizontally instead of wrapping pairs, and each student name uses horizontal text flow.
 
 Add a keyboard test that focuses a selectable seat and expects a non-transparent focus outline or focus box-shadow.
 
-- [ ] **Step 2: Preserve classroom geometry**
+- [x] **Step 2: Preserve classroom geometry**
 
 Render seat rows inside a labeled board viewport. Set `--pairs-per-row` from `layout.pairsPerRow`, use:
 
@@ -400,15 +400,15 @@ Render seat rows inside a labeled board viewport. Set `--pairs-per-row` from `la
 
 Do not allow auto-fit wrapping. Keep names horizontal with controlled ellipsis and a full accessible label.
 
-- [ ] **Step 3: Fix keyboard, contrast, semantics, and motion**
+- [x] **Step 3: Fix keyboard, contrast, semantics, and motion**
 
 Add `:focus-visible` styles to every button family and selectable seat. Darken primary/seat gradients so normal white text reaches at least `4.5:1`. Add `role="grid"`, row labels, and meaningful labels for non-clickable seats. Add a reduced-motion media query that disables transforms and picker animations.
 
-- [ ] **Step 4: Add mobile Playwright project**
+- [x] **Step 4: Add mobile Playwright project**
 
 Add a `mobile-chromium` project with a `390x844` viewport. Keep desktop coverage and make mobile geometry/accessibility checks run in CI.
 
-- [ ] **Step 5: Verify**
+- [x] **Step 5: Verify**
 
 Run:
 
@@ -419,7 +419,7 @@ PLAYWRIGHT_SKIP_BUILD=1 npm run test:smoke
 
 Expected: desktop and mobile projects pass; no horizontal document overflow; seat board itself scrolls when needed.
 
-- [ ] **Step 6: Commit**
+- [x] **Step 6: Commit**
 
 ```bash
 git add src/components/shared-app-ui.tsx src/components/dashboard-app.module.css src/app/globals.css tests/smoke/app.spec.ts playwright.config.ts
@@ -448,7 +448,7 @@ git commit -m "fix: preserve seat layout on mobile"
 - Produces: mobile management tabs, compact searchable student list, bulk student paste import, class/seat-plan deletion, portable export/import controls, recovery restore, one-level seat-plan undo, and an accessible in-app update history.
 - Consumes: Task 2 persistence/import APIs, Task 3 lifecycle APIs, Task 5 `SeatGrid`.
 
-- [ ] **Step 1: Write failing import and management-flow tests**
+- [x] **Step 1: Write failing import and management-flow tests**
 
 `parseStudentImport()` accepts one student per line in these forms:
 
@@ -463,35 +463,35 @@ It trims names, rejects blank names and unknown gender tokens, and returns row-l
 
 Add Playwright tests for mobile section navigation, class deletion confirmation, seat-plan deletion fallback, JSON export download, JSON import confirmation, and undo after random reassignment.
 
-- [ ] **Step 2: Implement focused management panels**
+- [x] **Step 2: Implement focused management panels**
 
 Keep `ManageApp` as the state/action composition root. Extract the six named components with typed props. On screens below `800px`, show one active section at a time: `classes`, `students`, `seatPlans`, or `backup`. On desktop, show the class/student rail with a bounded internal student scroll and the seat-plan workspace beside it; do not let student count create blank right-column page height.
 
-- [ ] **Step 3: Add student search and bulk import**
+- [x] **Step 3: Add student search and bulk import**
 
 Use `parseStudentImport(input: string): { valid: StudentDraft[]; errors: ImportRowError[] }`. Prevent duplicate IDs, allow duplicate names with a visible warning, and add valid rows in one state update.
 
-- [ ] **Step 4: Add safe lifecycle controls**
+- [x] **Step 4: Add safe lifecycle controls**
 
 Add confirmed class deletion and seat-plan deletion using Task 3 helpers. Permanent student deletion copy must state that saved seat plans are anonymized. Before cloud or JSON restore, create a recovery snapshot and expose `이전 로컬 데이터 복구` when one exists.
 
 Random reassignment must store the previous seat list in component state and expose a one-level `실행 취소` action until another seat-plan mutation occurs.
 
-- [ ] **Step 5: Add portable export/import UI and lower backup hierarchy**
+- [x] **Step 5: Add portable export/import UI and lower backup hierarchy**
 
 Move cloud backup into the `backup` section. Export downloads `class-random-seat-backup-YYYY-MM-DD.json`. Import reads a selected JSON file, validates with `parsePortableBackup`, shows class/student/seat-plan counts, then applies only after confirmation.
 
-- [ ] **Step 6: Add the in-app update history**
+- [x] **Step 6: Add the in-app update history**
 
 Create a shared compact `업데이트 내역` / `Update history` button in an appropriate header utility area on both home and management pages. It opens an accessible dialog containing the original development date, latest improvement date, version/date labels, and concise entries for the production hardening, persistence, data lifecycle, timer, responsive UI, and management improvements delivered by this plan.
 
 Keep the data in `src/lib/update-history.ts` as the single source of truth so every future app change can append a short dated entry. Add Playwright coverage for opening and closing the history on desktop and mobile, keyboard focus restoration, and visible development/improvement dates.
 
-- [ ] **Step 7: Tighten visual hierarchy**
+- [x] **Step 7: Tighten visual hierarchy**
 
 Reduce repeated hero storage copy to one sentence and a compact status pill. Keep the seat-plan workspace as the dominant surface. On desktop, render home random picker and timer in a two-column tool grid; on mobile retain stacked sections.
 
-- [ ] **Step 8: Verify**
+- [x] **Step 8: Verify**
 
 Run:
 
@@ -503,7 +503,7 @@ PLAYWRIGHT_SKIP_BUILD=1 npm run test:smoke
 
 Expected: import/unit tests and all desktop/mobile management flows pass.
 
-- [ ] **Step 9: Commit**
+- [x] **Step 9: Commit**
 
 ```bash
 git add src/components/manage src/components/update-history.tsx src/components/manage-app.tsx src/components/home-app.tsx src/components/dashboard-app.module.css src/lib/update-history.ts src/lib/student-import.ts src/lib/student-import.test.ts src/lib/i18n.ts tests/smoke/app.spec.ts
@@ -524,7 +524,7 @@ git commit -m "feat: redesign teacher management workspace"
 - Produces: documented version `1.1.0`, complete verification command, accurate architecture and recovery instructions, and a release-matched in-app history entry.
 - Consumes: All prior task interfaces and tests.
 
-- [ ] **Step 1: Add final CI gates**
+- [x] **Step 1: Add final CI gates**
 
 Ensure `npm run verify` executes, in order:
 
@@ -534,7 +534,7 @@ lint -> unit tests -> Firestore rules tests -> build -> desktop/mobile smoke tes
 
 Keep individual scripts available for focused local runs.
 
-- [ ] **Step 2: Update documentation and version**
+- [x] **Step 2: Update documentation and version**
 
 Set package version to `1.1.0`. Document:
 
@@ -552,7 +552,7 @@ Set package version to `1.1.0`. Document:
 
 Remove references to unused Firestore class/student/seat-plan collections.
 
-- [ ] **Step 3: Run fresh full verification**
+- [x] **Step 3: Run fresh full verification**
 
 Run:
 
@@ -562,11 +562,11 @@ npm run verify
 
 Expected: every stage exits 0 with pristine output and no high/critical production audit findings.
 
-- [ ] **Step 4: Review the complete plan checklist**
+- [x] **Step 4: Review the complete plan checklist**
 
 Confirm every global constraint and every task acceptance criterion against the final tree. Record any intentional deviation in the task report before commit.
 
-- [ ] **Step 5: Commit**
+- [x] **Step 5: Commit**
 
 ```bash
 git add README.md PROJECT_CONTEXT.md package.json package-lock.json .github/workflows/ci.yml src/lib/update-history.ts

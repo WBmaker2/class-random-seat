@@ -58,5 +58,11 @@ export const UPDATE_HISTORY = {
       ko: "1.1.0 공개: 데이터 복구, 수업 도구, 반응형 관리, 검증 절차를 정리했습니다.",
       en: "1.1.0 release: finalized data recovery, classroom tools, responsive management, and verification.",
     },
+    {
+      date: "2026-07-12",
+      version: "v1.1.0",
+      ko: "통합 하드닝: 실제 레거시 백업 이전, 삭제·복구 개인정보 보호, 저장소·인증·모달 안전장치를 보강했습니다.",
+      en: "Integration hardening: added real legacy backup migration, deletion/recovery privacy, and storage, auth, and modal safeguards.",
+    },
   ] satisfies UpdateHistoryEntry[],
 } as const;

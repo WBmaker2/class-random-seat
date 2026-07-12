@@ -8,7 +8,7 @@ import {
   useRef,
   useState,
 } from "react";
-import { User, getRedirectResult, onAuthStateChanged, signInWithPopup, signInWithRedirect, signOut } from "firebase/auth";
+import { signInWithPopup, signInWithRedirect, signOut } from "firebase/auth";
 import clsx from "clsx";
 import { BackupPanel } from "@/components/manage/backup-panel";
 import { ClassPanel } from "@/components/manage/class-panel";
@@ -20,8 +20,11 @@ import { UpdateHistory } from "@/components/update-history";
 import styles from "@/components/dashboard-app.module.css";
 import { LanguageSwitch } from "@/components/shared-app-ui";
 import { useLanguage } from "@/components/providers";
+import { useCloudAuth } from "@/hooks/use-cloud-auth";
 import { usePersistedAppData } from "@/hooks/use-persisted-app-data";
-import { getFirebaseAuth, googleProvider, hasFirebaseConfig } from "@/lib/firebase/client";
+import { CloudOperationToken } from "@/lib/cloud-operation";
+import { formatDisplayDate } from "@/lib/date";
+import { googleProvider, hasFirebaseConfig } from "@/lib/firebase/client";
 import { downloadCloudBackup, uploadCloudBackup } from "@/lib/firebase/data";
 import { useI18n } from "@/lib/i18n";
 import { createLocalId } from "@/lib/local-app-data";
@@ -34,6 +37,7 @@ import {
   removeStudentPermanently,
   resolveDialogFocusTarget,
   restoreRecoverySnapshot,
+  scrubStoredRecoveryForDestructiveUpdate,
   withCloudBackupTimestamp,
 } from "@/lib/manage-app-actions";
 import { generateSeatAssignments, getSeatCapacity } from "@/lib/layout";
@@ -61,7 +65,7 @@ const DEFAULT_CLASS_DRAFT: ClassDraft = {
 const DEFAULT_STUDENT_DRAFT: StudentDraft = { name: "", gender: "male" };
 
 type PendingConfirm =
-  | { kind: "cloud-restore"; backup: CloudBackupEnvelope }
+  | { kind: "cloud-restore"; backup: CloudBackupEnvelope; operation: CloudOperationToken }
   | { kind: "portable-import"; backup: PortableBackup }
   | { kind: "delete-class"; classroom: ClassroomRecord }
   | { kind: "delete-seat-plan"; classroom: ClassroomRecord; seatPlan: SeatPlanRecord }
@@ -72,17 +76,6 @@ type UndoSnapshot = {
   seatPlanId: string;
   seats: SeatAssignment[];
 };
-
-function formatDate(value: string | undefined, language: Language) {
-  if (!value) {
-    return "";
-  }
-
-  return new Intl.DateTimeFormat(language === "ko" ? "ko-KR" : "en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
 
 function createUniqueStudentId(existingIds: Set<string>) {
   let id = createLocalId("student");
@@ -98,9 +91,6 @@ function createUniqueStudentId(existingIds: Set<string>) {
 export function ManageApp() {
   const { language, setLanguage } = useLanguage();
   const { t } = useI18n();
-  const [auth, setAuth] = useState<ReturnType<typeof getFirebaseAuth> | null>(null);
-  const [authUser, setAuthUser] = useState<User | null>(null);
-  const [authLoading, setAuthLoading] = useState(hasFirebaseConfig);
   const {
     appData,
     setAppData,
@@ -135,6 +125,17 @@ export function ManageApp() {
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
+  const {
+    auth,
+    authLoading,
+    authUser,
+    beginCloudOperation,
+    invalidateCloudOperations,
+    isCurrentCloudOperation,
+  } = useCloudAuth({
+    onConnected: () => setStatusMessage(t("backupConnected")),
+    onError: (message) => setErrorMessage(message),
+  });
   const lastDialogTriggerRef = useRef<HTMLElement | null>(null);
   const studentNameInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -176,32 +177,14 @@ export function ManageApp() {
   }, []);
 
   useEffect(() => {
-    if (!hasFirebaseConfig) {
+    if (new URLSearchParams(window.location.search).get("section") !== "backup") {
       return undefined;
     }
 
-    const nextAuth = getFirebaseAuth();
+    const timer = window.setTimeout(() => setActiveSection("backup"), 0);
 
-    if (!nextAuth) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect -- Authentication initialization must release the disabled sign-in control.
-      setAuthLoading(false);
-      return undefined;
-    }
-
-    setAuth(nextAuth);
-    void getRedirectResult(nextAuth)
-      .then((result) => {
-        if (result?.user) {
-          setStatusMessage(t("backupConnected"));
-        }
-      })
-      .catch((error) => setErrorMessage(error instanceof Error ? error.message : "Sign-in failed."));
-
-    return onAuthStateChanged(nextAuth, (user) => {
-      setAuthUser(user);
-      setAuthLoading(false);
-    });
-  }, [t]);
+    return () => window.clearTimeout(timer);
+  }, []);
 
   useEffect(() => {
     if (!localDataReady) {
@@ -270,6 +253,21 @@ export function ManageApp() {
     }
 
     return nextData;
+  };
+
+  const commitDestructiveUpdate = (updater: (current: LocalAppData) => LocalAppData) => {
+    const recovery = scrubStoredRecoveryForDestructiveUpdate(updater, language);
+
+    if (!recovery.ok) {
+      setErrorMessage(t("recoveryDeleteBlocked"));
+      return null;
+    }
+
+    if (recovery.recoveryPresent) {
+      setRecoveryAvailable(true);
+    }
+
+    return commitCriticalUpdate(updater);
   };
 
   const getClassFocusFallback = (nextData: LocalAppData) => () => {
@@ -341,6 +339,7 @@ export function ManageApp() {
   };
 
   const handleSignOut = async () => {
+    invalidateCloudOperations();
     if (auth) {
       await signOut(auth);
     }
@@ -353,21 +352,27 @@ export function ManageApp() {
     }
 
     clearMessages();
+    const operation = beginCloudOperation(authUser.uid);
 
     try {
       const now = new Date().toISOString();
       const backupSnapshot = withCloudBackupTimestamp(appData, now);
 
       await uploadCloudBackup(authUser.uid, backupSnapshot);
+      if (!isCurrentCloudOperation(operation)) {
+        return;
+      }
       const nextData = commitCriticalUpdate((current) => withCloudBackupTimestamp(current, now));
 
-      if (!nextData) {
+      if (!nextData || !isCurrentCloudOperation(operation)) {
         return;
       }
 
       setStatusMessage(t("backupSaved"));
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Backup failed.");
+      if (isCurrentCloudOperation(operation)) {
+        setErrorMessage(error instanceof Error ? error.message : "Backup failed.");
+      }
     }
   };
 
@@ -378,9 +383,14 @@ export function ManageApp() {
     }
 
     clearMessages();
+    const operation = beginCloudOperation(authUser.uid);
 
     try {
       const backup = await downloadCloudBackup(authUser.uid, language);
+
+      if (!isCurrentCloudOperation(operation)) {
+        return;
+      }
 
       if (!backup?.appData) {
         setErrorMessage(t("noCloudBackup"));
@@ -388,9 +398,11 @@ export function ManageApp() {
       }
 
       rememberDialogTrigger();
-      setPendingConfirm({ kind: "cloud-restore", backup });
+      setPendingConfirm({ kind: "cloud-restore", backup, operation });
     } catch (error) {
-      setErrorMessage(error instanceof Error ? error.message : "Restore failed.");
+      if (isCurrentCloudOperation(operation)) {
+        setErrorMessage(error instanceof Error ? error.message : "Restore failed.");
+      }
     }
   };
 
@@ -925,6 +937,11 @@ export function ManageApp() {
     }
 
     if (pendingConfirm.kind === "cloud-restore") {
+      if (!isCurrentCloudOperation(pendingConfirm.operation)) {
+        setErrorMessage(t("backupReady"));
+        closePendingConfirm();
+        return;
+      }
       if (applyIncomingBackup(pendingConfirm.backup, t("restoreSaved"))) {
         closePendingConfirm();
       }
@@ -937,7 +954,7 @@ export function ManageApp() {
       return;
     }
     if (pendingConfirm.kind === "delete-class") {
-      const nextData = commitCriticalUpdate((current) =>
+      const nextData = commitDestructiveUpdate((current) =>
         removeClassroom(current, pendingConfirm.classroom.id),
       );
       if (!nextData) {
@@ -952,7 +969,7 @@ export function ManageApp() {
       return;
     }
     if (pendingConfirm.kind === "delete-seat-plan") {
-      const nextData = commitCriticalUpdate((current) =>
+      const nextData = commitDestructiveUpdate((current) =>
         removeSeatPlan(current, pendingConfirm.classroom.id, pendingConfirm.seatPlan.id),
       );
       if (!nextData) {
@@ -967,7 +984,7 @@ export function ManageApp() {
       return;
     }
 
-    const nextData = commitCriticalUpdate((current) =>
+    const nextData = commitDestructiveUpdate((current) =>
       removeStudentPermanently(current, pendingConfirm.classroom.id, pendingConfirm.student.id),
     );
     if (!nextData) {
@@ -992,7 +1009,7 @@ export function ManageApp() {
             details: (
               <>
                 <span className={styles.pill}>
-                  {t("lastBackupAt")} {formatDate(pendingConfirm.backup.savedAt, language)}
+                  {t("lastBackupAt")} {formatDisplayDate(pendingConfirm.backup.savedAt, language)}
                 </span>
                 <div className={styles.emptyState}>
                   {pendingConfirm.backup.appData.classes.length} {t("classPanel")}
@@ -1189,7 +1206,7 @@ export function ManageApp() {
           <BackupPanel
             authLoading={authLoading}
             classCount={classes.length}
-            formatDate={(value) => formatDate(value, language)}
+            formatDate={(value) => formatDisplayDate(value, language)}
             hasFirebaseConfig={hasFirebaseConfig}
             lastBackupAt={appData.preferences.lastBackupAt}
             lastRestoreAt={appData.preferences.lastRestoreAt}

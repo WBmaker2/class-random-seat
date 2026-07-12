@@ -147,6 +147,7 @@ const dictionaries: Record<Language, Record<string, string>> = {
     applyImport: "가져오기 적용",
     importSuccess: "백업을 로컬 데이터에 적용했습니다.",
     recoverySnapshotFailed: "현재 데이터를 안전하게 저장하지 못해 복원을 진행하지 않았습니다.",
+    recoveryDeleteBlocked: "복구 사본을 안전하게 갱신하지 못해 영구 삭제를 진행하지 않았습니다. 저장소를 확인한 뒤 다시 시도해 주세요.",
     recoveryRestored: "이전 로컬 데이터를 복구했습니다.",
     undo: "실행 취소",
     undoCompleted: "직전 랜덤 재배정을 되돌렸습니다.",
@@ -320,6 +321,8 @@ const dictionaries: Record<Language, Record<string, string>> = {
     applyImport: "Apply import",
     importSuccess: "The backup was applied to local data.",
     recoverySnapshotFailed: "Restore was not applied because current data could not be saved safely.",
+    recoveryDeleteBlocked:
+      "Permanent deletion was not applied because the recovery copy could not be updated safely. Check browser storage and try again.",
     recoveryRestored: "Previous local data was restored.",
     undo: "Undo",
     undoCompleted: "The previous random reassignment was restored.",

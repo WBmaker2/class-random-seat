@@ -214,6 +214,43 @@ describe("normalizeAppData", () => {
     expect(normalized.preferences.timerMinutes).toBe(5);
   });
 
+  it("anonymizes orphaned and partially occupied legacy seats while preserving valid historical snapshots", async () => {
+    const legacy = {
+      version: 1,
+      classes: [createClassroom({ layoutTemplate: { rows: 1, pairsPerRow: 2 } })],
+      studentsByClass: {
+        "class-alpha": [createStudent({ id: "student-current", name: "Current", gender: "female" })],
+      },
+      seatPlansByClass: {
+        "class-alpha": [
+          createSeatPlan({
+            layoutTemplate: { rows: 1, pairsPerRow: 2 },
+            seats: [
+              { seatId: "r1-p1-left", row: 1, pair: 1, side: "left", studentId: "student-current", studentName: "Former name", gender: "male" },
+              { seatId: "r1-p1-right", row: 1, pair: 1, side: "right", studentId: "student-deleted", studentName: "Deleted student", gender: "female" },
+              { seatId: "r1-p2-left", row: 1, pair: 2, side: "left", studentId: null, studentName: "Leaked name", gender: "male" },
+              { seatId: "r1-p2-right", row: 1, pair: 2, side: "right", studentId: "student-current", studentName: null, gender: "female" },
+            ],
+          }),
+        ],
+      },
+      preferences: { language: "ko" },
+    };
+
+    const normalized = normalizeAppData(legacy, "en");
+    const seats = normalized.seatPlansByClass["class-alpha"][0].seats;
+
+    expect(seats).toEqual([
+      expect.objectContaining({ studentId: "student-current", studentName: "Former name", gender: "male" }),
+      expect.objectContaining({ studentId: null, studentName: null, gender: null }),
+      expect.objectContaining({ studentId: null, studentName: null, gender: null }),
+      expect.objectContaining({ studentId: null, studentName: null, gender: null }),
+    ]);
+
+    const { validateStrictAppData } = await import("./strict-app-data");
+    expect(validateStrictAppData(normalized).appData).toBe(normalized);
+  });
+
   it("clamps timer minutes to a whole minute in the supported range", () => {
     expect(
       normalizeAppData(
@@ -428,6 +465,36 @@ describe("cloud backup data boundary", () => {
       schemaVersion: 1,
       savedAt: "2026-04-15T12:00:00.000Z",
       appData: { version: 2, preferences: { timerMinutes: 5 } },
+    });
+  });
+
+  it("reads the merge-base cloud document shape and derives savedAt from updatedAt", async () => {
+    const legacy = cloneStrictAppData();
+    legacy.version = 1;
+    delete legacy.preferences.timerMinutes;
+    firebaseTestState.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({ appData: legacy, updatedAt: "2026-04-15T12:00:00.000Z" }),
+    });
+
+    await expect(downloadCloudBackup("owner", "en")).resolves.toMatchObject({
+      schemaVersion: 1,
+      savedAt: "2026-04-15T12:00:00.000Z",
+      appData: { version: 2, preferences: { timerMinutes: 5 } },
+    });
+  });
+
+  it.each([
+    ["invalid legacy updatedAt", { appData: createStrictAppData(), updatedAt: "2026-02-30T12:00:00.000Z" }],
+    ["ambiguous legacy metadata", { schemaVersion: 1, appData: createStrictAppData(), updatedAt: "2026-04-15T12:00:00.000Z" }],
+  ])("rejects %s with the cloud validation error", async (_label, document) => {
+    firebaseTestState.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => document,
+    });
+
+    await expect(downloadCloudBackup("owner", "ko")).rejects.toMatchObject({
+      name: "CloudBackupValidationError",
     });
   });
 

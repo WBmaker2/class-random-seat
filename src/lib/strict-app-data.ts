@@ -1,4 +1,5 @@
 import { LocalAppData } from "@/lib/types";
+import { isRealDateString } from "@/lib/date";
 
 type UnknownRecord = Record<string, unknown>;
 
@@ -63,8 +64,8 @@ function validateClassroom(value: unknown, index: number) {
     !isNonEmptyString(value.id) ||
     !isNonEmptyString(value.name) ||
     typeof value.memo !== "string" ||
-    !isNonEmptyString(value.createdAt) ||
-    !isNonEmptyString(value.updatedAt) ||
+    !isRealDateString(value.createdAt) ||
+    !isRealDateString(value.updatedAt) ||
     ("lastViewedSeatPlanId" in value && !isNonEmptyString(value.lastViewedSeatPlanId))
   ) {
     invalid(`classes[${index}] is invalid.`);
@@ -81,8 +82,8 @@ function validateStudent(value: unknown, classId: string, index: number) {
     !isNonEmptyString(value.id) ||
     !isNonEmptyString(value.name) ||
     (value.gender !== "male" && value.gender !== "female") ||
-    !isNonEmptyString(value.createdAt) ||
-    !isNonEmptyString(value.updatedAt)
+    !isRealDateString(value.createdAt) ||
+    !isRealDateString(value.updatedAt)
   ) {
     invalid(`studentsByClass.${classId}[${index}] is invalid.`);
   }
@@ -150,8 +151,8 @@ function validateSeatPlan(
     !isNonEmptyString(value.title) ||
     (value.assignmentMode !== "random" && value.assignmentMode !== "mixed_pairs_preferred") ||
     !Array.isArray(value.seats) ||
-    !isNonEmptyString(value.createdAt) ||
-    !isNonEmptyString(value.updatedAt)
+    !isRealDateString(value.createdAt) ||
+    !isRealDateString(value.updatedAt)
   ) {
     invalid(`seatPlansByClass.${classId}[${index}] is invalid.`);
   }
@@ -198,8 +199,8 @@ function validatePreferences(value: unknown, classIds: Set<string>) {
     ) ||
     (value.language !== "ko" && value.language !== "en") ||
     ("recentClassId" in value && (!isNonEmptyString(value.recentClassId) || !classIds.has(value.recentClassId))) ||
-    ("lastBackupAt" in value && !isNonEmptyString(value.lastBackupAt)) ||
-    ("lastRestoreAt" in value && !isNonEmptyString(value.lastRestoreAt)) ||
+    ("lastBackupAt" in value && !isRealDateString(value.lastBackupAt)) ||
+    ("lastRestoreAt" in value && !isRealDateString(value.lastRestoreAt)) ||
     ("timerMinutes" in value && !isIntegerInRange(value.timerMinutes, 1, 99))
   ) {
     invalid("preferences are invalid.");

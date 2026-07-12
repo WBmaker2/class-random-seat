@@ -51,6 +51,15 @@ function createMobileGeometryData() {
       }),
     ).flat(),
   ).flat();
+  const students = seats
+    .filter((seat) => seat.studentId)
+    .map((seat) => ({
+      id: seat.studentId as string,
+      name: seat.studentName as string,
+      gender: seat.gender as "male" | "female",
+      createdAt: timestamp,
+      updatedAt: timestamp,
+    }));
 
   return {
     version: 2,
@@ -66,7 +75,7 @@ function createMobileGeometryData() {
       },
     ],
     studentsByClass: {
-      [SEEDED_CLASS_ID]: [],
+      [SEEDED_CLASS_ID]: students,
     },
     seatPlansByClass: {
       [SEEDED_CLASS_ID]: [
@@ -591,6 +600,36 @@ async function seedWorkspaceWithRecoveryAndBlockedPrimaryPersistence(page: Page)
   return recovery;
 }
 
+async function seedWorkspaceWithRecovery(page: Page) {
+  await seedManagementWorkspace(page);
+  await page.addInitScript(
+    ({ key, value }) => window.localStorage.setItem(key, value),
+    { key: LOCAL_RECOVERY_DATA_KEY, value: JSON.stringify(createManagementWorkspaceData()) },
+  );
+}
+
+async function seedHomeWithBlockedPersistence(page: Page) {
+  await seedManagementWorkspace(page);
+  await page.addInitScript((key) => {
+    const originalSetItem = Storage.prototype.setItem;
+    let blocked = true;
+
+    Object.defineProperty(window, "__releaseHomePersistence", {
+      configurable: true,
+      value: () => {
+        blocked = false;
+      },
+    });
+    Storage.prototype.setItem = function setItemWithHomeFailure(storageKey, value) {
+      if (blocked && storageKey === key) {
+        throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+      }
+
+      return originalSetItem.call(this, storageKey, value);
+    };
+  }, LOCAL_APP_DATA_KEY);
+}
+
 async function seedZeroStudentLastPlanWorkspace(page: Page) {
   const data = createManagementWorkspaceData();
 
@@ -693,6 +732,59 @@ test("update history is available on the management page", async ({ page }) => {
   await trigger.click();
   await dialog.getByRole("button", { name: "닫기" }).click();
   await expect(trigger).toBeFocused();
+});
+
+test("home persistence warning retries failed selection and timer saves before routing to JSON backup", async ({ page }) => {
+  await seedHomeWithBlockedPersistence(page);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Beta" }).click();
+  await page.locator("#custom-minutes-home").fill("10");
+  await page.locator("#custom-minutes-home").blur();
+  const warning = page.getByTestId("persistence-warning");
+  await expect(warning).toBeVisible();
+  await warning.getByRole("button", { name: "다시 시도" }).click();
+  await expect(warning).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as Window & { __releaseHomePersistence: () => void }).__releaseHomePersistence();
+  });
+  await warning.getByRole("button", { name: "다시 시도" }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("저장");
+
+  await page.getByRole("link", { name: "백업" }).click();
+  await expect(page.getByTestId("manage-section-backup")).toBeVisible();
+});
+
+test("management dialogs keep typed class input focused and restore the modal environment", async ({ page }) => {
+  await page.goto("/manage");
+
+  const trigger = page.getByRole("button", { name: addClassButtonPattern });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: /학급 등록|Add class/ });
+  const input = dialog.locator("#class-name-manage");
+
+  await input.click();
+  await input.pressSequentially("Sequential class");
+  await expect(input).toHaveValue("Sequential class");
+  await expect(input).toBeFocused();
+  await expect.poll(() =>
+    page.evaluate(() => ({
+      bodyOverflow: document.body.style.overflow,
+      mainInert: document.querySelector("main")?.inert,
+    })),
+  ).toEqual({ bodyOverflow: "hidden", mainInert: true });
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect.poll(() =>
+    page.evaluate(() => ({
+      bodyOverflow: document.body.style.overflow,
+      mainInert: document.querySelector("main")?.inert,
+    })),
+  ).toEqual({ bodyOverflow: "", mainInert: false });
 });
 
 test("mobile management navigation keeps one section active at a time", async ({ page }, testInfo) => {
@@ -944,6 +1036,30 @@ test("previous-data recovery preserves its exact snapshot after failure and cons
     await nav.getByRole("button", { name: "학급" }).click();
   }
   await expect(page.getByTestId("manage-section-classes").getByRole("button", { name: /^Recovery target/ })).toBeVisible();
+});
+
+test("a recovery restore cannot resurrect a permanently deleted student", async ({ page }, testInfo) => {
+  await seedWorkspaceWithRecovery(page);
+  await page.goto("/manage");
+  const nav = page.getByRole("navigation", { name: "관리 섹션" });
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "학생" }).click();
+  }
+
+  const students = page.getByTestId("manage-section-students");
+  await students.getByRole("button", { name: "삭제" }).first().click();
+  await page.getByRole("dialog", { name: "삭제" }).getByRole("button", { name: "삭제" }).click();
+  await expect(students.getByText("Kim", { exact: true })).toHaveCount(0);
+
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "백업" }).click();
+  }
+  await page.getByRole("button", { name: "이전 로컬 데이터 복구" }).click();
+
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "학생" }).click();
+  }
+  await expect(students.getByText("Kim", { exact: true })).toHaveCount(0);
 });
 
 test("last zero-student seat-plan deletion focuses the title input fallback", async ({ page }) => {

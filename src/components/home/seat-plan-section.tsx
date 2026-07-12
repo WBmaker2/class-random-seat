@@ -3,20 +3,10 @@
 import clsx from "clsx";
 import styles from "@/components/dashboard-app.module.css";
 import { SeatGrid } from "@/components/shared-app-ui";
+import { formatDisplayDate } from "@/lib/date";
 import { Translation } from "@/lib/i18n";
 import { getSeatCapacity } from "@/lib/layout";
 import { ClassroomRecord, Language, LayoutTemplate, SeatPlanRecord } from "@/lib/types";
-
-function formatDate(value: string | undefined, language: Language) {
-  if (!value) {
-    return "";
-  }
-
-  return new Intl.DateTimeFormat(language === "ko" ? "ko-KR" : "en-US", {
-    dateStyle: "medium",
-    timeStyle: "short",
-  }).format(new Date(value));
-}
 
 type SeatPlanSectionProps = {
   classes: ClassroomRecord[];
@@ -120,7 +110,7 @@ export function SeatPlanSection({
                 </span>
                 {selectedSeatPlan ? (
                   <span className={styles.pill}>
-                    {selectedSeatPlan.title} · {formatDate(selectedSeatPlan.createdAt, language)}
+                    {selectedSeatPlan.title} · {formatDisplayDate(selectedSeatPlan.createdAt, language)}
                   </span>
                 ) : null}
               </div>
