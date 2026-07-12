@@ -38,7 +38,7 @@ Production: `https://class-random-seat.vercel.app`
 
 ## Development and verification
 
-Use Node.js 24. Firestore Rules tests need Java 21. On this Mac, `scripts/run-firestore-rules.mjs` prepends `/opt/homebrew/opt/openjdk@21/bin` only when it exists; Linux CI relies on its configured Java PATH.
+Use Node.js 24. Firestore Rules tests need Java 21. On macOS, `scripts/run-firestore-rules.mjs` checks `/opt/homebrew/opt/openjdk@21/bin` (Apple Silicon), then `/usr/local/opt/openjdk@21/bin` (Intel); Linux and Windows use their configured Java PATH.
 
 ```bash
 npm ci
@@ -51,11 +51,12 @@ npm run test:rules
 npm run build
 npm run test:smoke
 npm run test:smoke:headed
+npm run test:smoke:verify
 npm run audit:production
 npm run verify
 ```
 
-`verify` stops on its first failure and runs exactly: lint, unit tests, Firestore Rules tests, build, desktop/mobile Playwright smoke tests, then production dependency audit. `test:smoke` is standalone and builds first; `verify` sets `PLAYWRIGHT_SKIP_BUILD=1` after its own build.
+`verify` stops on its first failure and runs exactly: lint, unit tests, Firestore Rules tests, build, desktop/mobile Playwright smoke tests, then production dependency audit. `test:smoke` is standalone and builds first; `test:smoke:verify` sets `PLAYWRIGHT_SKIP_BUILD=1` through a cross-platform Node runner after the preceding build.
 
 CI runs for pull requests and pushes to `main`, retains concurrency cancellation, configures Node 24 plus Java 21, installs Chromium with required OS dependencies, and invokes only `npm run verify`. Playwright and emulator debug artifacts upload only after failure.
 

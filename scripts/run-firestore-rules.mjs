@@ -3,12 +3,18 @@ import { existsSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 
-const homebrewOpenJdk21Bin = "/opt/homebrew/opt/openjdk@21/bin";
+import { relayChildProcessResult } from "./child-process-result.mjs";
+
+const openJdk21BinCandidates = [
+  "/opt/homebrew/opt/openjdk@21/bin",
+  "/usr/local/opt/openjdk@21/bin",
+];
 const env = { ...process.env };
+const openJdk21Bin = openJdk21BinCandidates.find((candidate) => existsSync(candidate));
 
 // Homebrew keeps OpenJDK keg-only on macOS; CI already supplies Java 21 on PATH.
-if (process.platform === "darwin" && existsSync(homebrewOpenJdk21Bin)) {
-  env.PATH = [homebrewOpenJdk21Bin, env.PATH].filter(Boolean).join(delimiter);
+if (process.platform === "darwin" && openJdk21Bin) {
+  env.PATH = [openJdk21Bin, env.PATH].filter(Boolean).join(delimiter);
 }
 
 // Keep Firebase CLI's optional global update notifier out of test execution.
@@ -20,6 +26,7 @@ env.XDG_CONFIG_HOME = firebaseConfigDirectory;
 
 const firebaseCommand = process.platform === "win32" ? "firebase.cmd" : "firebase";
 let result;
+let cleanupError;
 
 try {
   result = spawnSync(
@@ -33,12 +40,16 @@ try {
     },
   );
 } finally {
-  rmSync(firebaseConfigDirectory, { force: true, recursive: true });
+  try {
+    rmSync(firebaseConfigDirectory, { force: true, recursive: true });
+  } catch (error) {
+    cleanupError = error;
+  }
 }
 
-if (result.error) {
-  console.error(`Unable to run Firestore rules tests: ${result.error.message}`);
+if (cleanupError) {
+  console.error(`Firestore Rules runner could not remove its temporary config: ${cleanupError.message}`);
   process.exit(1);
 }
 
-process.exit(result.status ?? 1);
+process.exit(relayChildProcessResult(result, { commandName: "Firestore Rules runner" }));

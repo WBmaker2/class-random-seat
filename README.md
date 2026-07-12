@@ -22,7 +22,7 @@ npx playwright install chromium
 npm run dev
 ```
 
-On macOS, `npm run test:rules` automatically discovers Homebrew OpenJDK 21 at `/opt/homebrew/opt/openjdk@21/bin`. Linux CI receives Java 21 through GitHub Actions.
+On macOS, `npm run test:rules` checks Homebrew OpenJDK 21 at `/opt/homebrew/opt/openjdk@21/bin` (Apple Silicon) first, then `/usr/local/opt/openjdk@21/bin` (Intel). Linux and Windows use their existing Java 21 PATH; CI receives Java 21 through GitHub Actions.
 
 To enable optional cloud backup, copy `.env.example` to `.env.local`, configure the Firebase web app values, enable Google sign-in, and deploy [firestore.rules](./firestore.rules). No Firestore class, student, or seat-plan collections are used.
 
@@ -37,10 +37,11 @@ npm run test:rules
 npm run build
 npm run test:smoke
 npm run test:smoke:headed
+npm run test:smoke:verify
 npm run audit:production
 ```
 
-`npm run test:smoke` builds and starts the app when run by itself. The full command avoids rebuilding and stops at the first failure in this exact order:
+`npm run test:smoke` builds and starts the app when run by itself. `npm run test:smoke:verify` is the cross-platform canonical smoke runner; it reuses the preceding build. The full command stops at the first failure in this exact order:
 
 ```text
 lint -> unit -> Firestore Rules -> build -> desktop/mobile smoke -> production audit

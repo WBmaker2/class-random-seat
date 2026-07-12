@@ -16,8 +16,9 @@
     "test:rules": "node scripts/run-firestore-rules.mjs",
     "test:smoke": "playwright test",
     "test:smoke:headed": "playwright test --headed",
+    "test:smoke:verify": "node scripts/run-verify-smoke.mjs",
     "audit:production": "npm audit --omit=dev --audit-level=high",
-    "verify": "npm run lint && npm run test:unit && npm run test:rules && npm run build && PLAYWRIGHT_SKIP_BUILD=1 npm run test:smoke && npm run audit:production"
+    "verify": "npm run lint && npm run test:unit && npm run test:rules && npm run build && npm run test:smoke:verify && npm run audit:production"
   },
   "dependencies": {
     "clsx": "^2.1.1",
