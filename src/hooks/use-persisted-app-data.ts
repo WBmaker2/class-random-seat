@@ -4,7 +4,7 @@ import { Dispatch, SetStateAction, useEffect, useRef, useState } from "react";
 import { useLanguage } from "@/components/providers";
 import { createEmptyAppData, deriveInitialSelection } from "@/lib/app-data";
 import { loadLocalAppData, saveLocalAppData } from "@/lib/local-app-data";
-import { Language, LocalAppData, PersistenceErrorCode } from "@/lib/types";
+import { Language, LocalAppData, PersistenceErrorCode, PersistenceResult } from "@/lib/types";
 
 type UsePersistedAppDataResult = {
   appData: LocalAppData;
@@ -17,12 +17,13 @@ type UsePersistedAppDataResult = {
   applyDerivedSelection: (nextAppData: LocalAppData) => void;
   persistenceError: PersistenceErrorCode | null;
   clearPersistenceError: () => void;
-  flushPersistence: () => void;
+  flushPersistence: () => PersistenceResult | null;
+  commitPersistedUpdate: (updater: (current: LocalAppData) => LocalAppData) => PersistenceResult;
 };
 
 export function usePersistedAppData(): UsePersistedAppDataResult {
   const { language, setLanguage } = useLanguage();
-  const [appData, setAppData] = useState<LocalAppData>(() => createEmptyAppData(language));
+  const [appData, setRawAppData] = useState<LocalAppData>(() => createEmptyAppData(language));
   const [ready, setReady] = useState(false);
   const [selectedClassId, setSelectedClassId] = useState("");
   const [selectedSeatPlanId, setSelectedSeatPlanId] = useState("");
@@ -32,10 +33,52 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
   const readyRef = useRef(ready);
   const persistenceTimerRef = useRef<number | null>(null);
   const hasUnsavedDataRef = useRef(false);
-  const flushPersistenceRef = useRef<() => void>(() => {});
+  const skipNextPersistenceRef = useRef(false);
+  const flushPersistenceRef = useRef<() => PersistenceResult | null>(() => null);
+
+  const setAppData: Dispatch<SetStateAction<LocalAppData>> = (nextAppData) => {
+    setRawAppData((current) => {
+      const resolved =
+        typeof nextAppData === "function"
+          ? (nextAppData as (previous: LocalAppData) => LocalAppData)(current)
+          : nextAppData;
+
+      appDataRef.current = resolved;
+      return resolved;
+    });
+  };
 
   const flushPersistence = () => {
-    flushPersistenceRef.current();
+    return flushPersistenceRef.current();
+  };
+
+  const persistImmediately = (data: LocalAppData): PersistenceResult => {
+    if (persistenceTimerRef.current !== null && typeof window !== "undefined") {
+      window.clearTimeout(persistenceTimerRef.current);
+      persistenceTimerRef.current = null;
+    }
+
+    const result = saveLocalAppData(data);
+    setPersistenceError(result.ok ? null : result.code);
+    hasUnsavedDataRef.current = !result.ok;
+
+    return result;
+  };
+
+  const commitPersistedUpdate = (
+    updater: (current: LocalAppData) => LocalAppData,
+  ): PersistenceResult => {
+    const nextData = updater(appDataRef.current);
+    const result = persistImmediately(nextData);
+
+    if (!result.ok) {
+      return result;
+    }
+
+    skipNextPersistenceRef.current = true;
+    appDataRef.current = nextData;
+    setRawAppData(nextData);
+    return result;
   };
 
   const clearPersistenceError = () => {
@@ -47,20 +90,10 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
     readyRef.current = ready;
     flushPersistenceRef.current = () => {
       if (!readyRef.current || !hasUnsavedDataRef.current) {
-        return;
+        return null;
       }
 
-      if (persistenceTimerRef.current !== null && typeof window !== "undefined") {
-        window.clearTimeout(persistenceTimerRef.current);
-        persistenceTimerRef.current = null;
-      }
-
-      const result = saveLocalAppData(appDataRef.current);
-      setPersistenceError(result.ok ? null : result.code);
-
-      if (result.ok) {
-        hasUnsavedDataRef.current = false;
-      }
+      return persistImmediately(appDataRef.current);
     };
   }, [appData, ready]);
   const applyDerivedSelection = (nextAppData: LocalAppData) => {
@@ -77,8 +110,8 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
 
     const loadedData = loadLocalAppData(language);
     pendingHydratedLanguageRef.current = loadedData.preferences.language;
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- Local storage hydration must replace the server-safe empty data after mount.
     setAppData(loadedData);
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- The persisted selection must be derived with the hydrated data.
     applyDerivedSelection(loadedData);
 
     if (loadedData.preferences.language !== language) {
@@ -90,6 +123,11 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
 
   useEffect(() => {
     if (!ready) {
+      return;
+    }
+
+    if (skipNextPersistenceRef.current) {
+      skipNextPersistenceRef.current = false;
       return;
     }
 
@@ -151,7 +189,6 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
       return;
     }
 
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- A language change must be persisted after hydration without overwriting the hydrated payload.
     setAppData((current) => {
       if (current.preferences.language === language) {
         return current;
@@ -179,5 +216,6 @@ export function usePersistedAppData(): UsePersistedAppDataResult {
     persistenceError,
     clearPersistenceError,
     flushPersistence,
+    commitPersistedUpdate,
   };
 }

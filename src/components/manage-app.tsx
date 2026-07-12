@@ -33,6 +33,7 @@ import {
   removeStudentPermanently,
   resolveDialogFocusTarget,
   restoreRecoverySnapshot,
+  withCloudBackupTimestamp,
 } from "@/lib/manage-app-actions";
 import { generateSeatAssignments, getSeatCapacity } from "@/lib/layout";
 import { PortableBackup, PortableBackupParseError, createPortableBackup, parsePortableBackup } from "@/lib/portable-backup";
@@ -108,6 +109,10 @@ export function ManageApp() {
     selectedSeatPlanId,
     setSelectedSeatPlanId,
     applyDerivedSelection,
+    persistenceError,
+    clearPersistenceError,
+    flushPersistence,
+    commitPersistedUpdate,
   } = usePersistedAppData();
   const [activeSection, setActiveSection] = useState<ManageSection>("classes");
   const [isMobileWorkspace, setIsMobileWorkspace] = useState(false);
@@ -227,11 +232,14 @@ export function ManageApp() {
       document.activeElement instanceof HTMLElement ? document.activeElement : null;
   };
 
-  const restoreDialogTriggerFocus = (fallback?: HTMLElement | null) => {
+  const restoreDialogTriggerFocus = (
+    fallback?: HTMLElement | null | (() => HTMLElement | null),
+  ) => {
     const trigger = lastDialogTriggerRef.current;
 
     window.setTimeout(() => {
-      resolveDialogFocusTarget(trigger, fallback)?.focus();
+      const resolvedFallback = typeof fallback === "function" ? fallback() : fallback;
+      resolveDialogFocusTarget(trigger, resolvedFallback)?.focus();
       lastDialogTriggerRef.current = null;
     }, 0);
   };
@@ -241,14 +249,67 @@ export function ManageApp() {
     restoreDialogTriggerFocus();
   };
 
-  const closePendingConfirm = (fallback?: HTMLElement | null) => {
+  const closePendingConfirm = (
+    fallback?: HTMLElement | null | (() => HTMLElement | null),
+  ) => {
     setPendingConfirm(null);
     restoreDialogTriggerFocus(fallback);
+  };
+
+  const commitCriticalUpdate = (updater: (current: LocalAppData) => LocalAppData) => {
+    let nextData: LocalAppData | null = null;
+    const result = commitPersistedUpdate((current) => {
+      nextData = updater(current);
+      return nextData;
+    });
+
+    if (!result.ok) {
+      setErrorMessage(t("persistenceCriticalBlocked"));
+      return null;
+    }
+
+    return nextData;
+  };
+
+  const getClassFocusFallback = (nextData: LocalAppData) => () => {
+    const classId = nextData.preferences.recentClassId ?? nextData.classes[0]?.id;
+
+    return classId
+      ? document.querySelector<HTMLElement>(`[data-testid="class-select-${classId}"]`)
+      : document.querySelector<HTMLElement>('[data-testid="create-class-button"]');
+  };
+
+  const getSeatPlanFocusFallback = (nextData: LocalAppData, classId: string) => () => {
+    const classroom = nextData.classes.find((item) => item.id === classId);
+    const seatPlanId = classroom?.lastViewedSeatPlanId;
+
+    return seatPlanId
+      ? document.querySelector<HTMLElement>(`[data-testid="seat-plan-select-${seatPlanId}"]`)
+      : document.querySelector<HTMLElement>('[data-testid="create-seat-plan-button"]');
   };
 
   const handleLanguageChange = (nextLanguage: Language) => {
     clearMessages();
     setLanguage(nextLanguage);
+  };
+
+  const handleRetryPersistence = () => {
+    const result = flushPersistence();
+
+    if (result?.ok) {
+      clearPersistenceError();
+      setStatusMessage(t("persistenceRetrySuccess"));
+    }
+  };
+
+  const handleOpenBackup = () => {
+    setActiveSection("backup");
+    window.setTimeout(() => {
+      document.querySelector<HTMLElement>('[data-testid="manage-section-backup"]')?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    }, 0);
   };
 
   const handleSignIn = async () => {
@@ -294,13 +355,15 @@ export function ManageApp() {
 
     try {
       const now = new Date().toISOString();
-      const nextData = {
-        ...appData,
-        preferences: { ...appData.preferences, language, lastBackupAt: now },
-      };
+      const backupSnapshot = withCloudBackupTimestamp(appData, now);
 
-      await uploadCloudBackup(authUser.uid, nextData);
-      setAppData(nextData);
+      await uploadCloudBackup(authUser.uid, backupSnapshot);
+      const nextData = commitCriticalUpdate((current) => withCloudBackupTimestamp(current, now));
+
+      if (!nextData) {
+        return;
+      }
+
       setStatusMessage(t("backupSaved"));
     } catch (error) {
       setErrorMessage(error instanceof Error ? error.message : "Backup failed.");
@@ -488,6 +551,7 @@ export function ManageApp() {
     }
 
     const now = new Date().toISOString();
+    setUndoSnapshot(null);
     updateAppData((current) => {
       const currentStudents = current.studentsByClass[selectedClass.id] ?? [];
       const nextStudents = editingStudentId
@@ -539,6 +603,7 @@ export function ManageApp() {
         importedNames.indexOf(name) !== index || students.some((student) => student.name === name),
     );
     const now = new Date().toISOString();
+    setUndoSnapshot(null);
 
     updateAppData((current) => {
       const currentStudents = current.studentsByClass[selectedClass.id] ?? [];
@@ -579,6 +644,7 @@ export function ManageApp() {
     }
 
     clearMessages();
+    setUndoSnapshot(null);
     rememberDialogTrigger();
     setPendingConfirm({ kind: "delete-student", classroom: selectedClass, student });
   };
@@ -738,6 +804,7 @@ export function ManageApp() {
 
   const handleDeleteClass = (classroom: ClassroomRecord) => {
     clearMessages();
+    setUndoSnapshot(null);
     rememberDialogTrigger();
     setPendingConfirm({ kind: "delete-class", classroom });
   };
@@ -748,6 +815,7 @@ export function ManageApp() {
     }
 
     clearMessages();
+    setUndoSnapshot(null);
     rememberDialogTrigger();
     setPendingConfirm({ kind: "delete-seat-plan", classroom: selectedClass, seatPlan });
   };
@@ -760,8 +828,12 @@ export function ManageApp() {
     }
 
     const restoredData = buildRestoredAppData(backup);
-    setAppData(restoredData);
-    applyDerivedSelection(restoredData);
+    const nextData = commitCriticalUpdate(() => restoredData);
+    if (!nextData) {
+      return false;
+    }
+
+    applyDerivedSelection(nextData);
     if (restoredData.preferences.language !== language) {
       setLanguage(restoredData.preferences.language);
     }
@@ -829,8 +901,12 @@ export function ManageApp() {
     }
 
     const restored = buildRestoredAppData({ schemaVersion: 1, savedAt: new Date().toISOString(), appData: recovery });
-    setAppData(restored);
-    applyDerivedSelection(restored);
+    const nextData = commitCriticalUpdate(() => restored);
+    if (!nextData) {
+      return;
+    }
+
+    applyDerivedSelection(nextData);
     if (restored.preferences.language !== language) {
       setLanguage(restored.preferences.language);
     }
@@ -859,29 +935,44 @@ export function ManageApp() {
       return;
     }
     if (pendingConfirm.kind === "delete-class") {
-      const nextData = removeClassroom(appData, pendingConfirm.classroom.id);
-      setAppData(nextData);
+      const nextData = commitCriticalUpdate((current) =>
+        removeClassroom(current, pendingConfirm.classroom.id),
+      );
+      if (!nextData) {
+        return;
+      }
+
       applyDerivedSelection(nextData);
       setUndoSnapshot(null);
       setSelectedSwapSeatIds([]);
       setSelectionAnnouncement("");
-      closePendingConfirm();
+      closePendingConfirm(getClassFocusFallback(nextData));
       return;
     }
     if (pendingConfirm.kind === "delete-seat-plan") {
-      const nextData = removeSeatPlan(appData, pendingConfirm.classroom.id, pendingConfirm.seatPlan.id);
-      setAppData(nextData);
+      const nextData = commitCriticalUpdate((current) =>
+        removeSeatPlan(current, pendingConfirm.classroom.id, pendingConfirm.seatPlan.id),
+      );
+      if (!nextData) {
+        return;
+      }
+
       applyDerivedSelection(nextData);
       setUndoSnapshot(null);
       setSelectedSwapSeatIds([]);
       setSelectionAnnouncement("");
-      closePendingConfirm();
+      closePendingConfirm(getSeatPlanFocusFallback(nextData, pendingConfirm.classroom.id));
       return;
     }
 
-    updateAppData((current) =>
+    const nextData = commitCriticalUpdate((current) =>
       removeStudentPermanently(current, pendingConfirm.classroom.id, pendingConfirm.student.id),
     );
+    if (!nextData) {
+      return;
+    }
+
+    setUndoSnapshot(null);
     if (editingStudentId === pendingConfirm.student.id) {
       setStudentDraft(DEFAULT_STUDENT_DRAFT);
       setEditingStudentId(null);
@@ -998,6 +1089,24 @@ export function ManageApp() {
           {errorMessage ? <div className={clsx(styles.status, styles.statusError)} role="alert">{errorMessage}</div> : null}
         </div>
 
+        {persistenceError ? (
+          <section className={clsx(styles.status, styles.statusError, styles.persistenceWarning)} data-testid="persistence-warning" role="alert">
+            <p className={styles.muted}>
+              {persistenceError === "quota-exceeded"
+                ? t("persistenceQuotaWarning")
+                : t("persistenceUnavailableWarning")}
+            </p>
+            <div className={styles.inlineActions}>
+              <button className={styles.ghostButton} onClick={handleRetryPersistence} type="button">
+                {t("persistenceRetry")}
+              </button>
+              <button className={styles.ghostButton} onClick={handleOpenBackup} type="button">
+                {t("openBackup")}
+              </button>
+            </div>
+          </section>
+        ) : null}
+
         <ManageSectionNav activeSection={activeSection} onChange={setActiveSection} t={t} />
 
         <div className={styles.layout}>
@@ -1042,7 +1151,7 @@ export function ManageApp() {
             {isSectionVisible("seatPlans") ? (
               <SeatPlanPanel
                 assignmentMode={assignmentMode}
-                canUndo={undoSnapshot?.seatPlanId === selectedSeatPlan?.id}
+                canUndo={Boolean(undoSnapshot && undoSnapshot.seatPlanId === selectedSeatPlan?.id)}
                 currentLayout={currentLayout}
                 language={language}
                 onAssignmentModeChange={setAssignmentMode}

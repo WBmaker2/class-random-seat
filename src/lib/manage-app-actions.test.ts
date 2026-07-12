@@ -12,6 +12,7 @@ import {
   removeStudentFromClass,
   restoreRecoverySnapshot,
   resolveDialogFocusTarget,
+  withCloudBackupTimestamp,
 } from "./manage-app-actions";
 
 function createClassroom(overrides: Partial<ClassroomRecord> = {}): ClassroomRecord {
@@ -260,5 +261,39 @@ describe("manage-app-actions", () => {
     const fallback = { isConnected: true } as HTMLElement;
 
     expect(resolveDialogFocusTarget(trigger, fallback)).toBe(fallback);
+  });
+
+  it("preserves an intervening edit when a deferred cloud backup marks its completion", async () => {
+    let releaseUpload: (() => void) | null = null;
+    const upload = new Promise<void>((resolve) => {
+      releaseUpload = resolve;
+    });
+    let current = {
+      ...createEmptyAppData("ko"),
+      classes: [createClassroom()],
+      studentsByClass: { "class-alpha": [] },
+      seatPlansByClass: { "class-alpha": [] },
+      preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+    };
+    const startedBackup = { ...current, preferences: { ...current.preferences, lastBackupAt: "2026-07-12T09:00:00.000Z" } };
+    const completeBackup = (async () => {
+      await upload;
+      current = withCloudBackupTimestamp(current, startedBackup.preferences.lastBackupAt);
+    })();
+
+    current = {
+      ...current,
+      studentsByClass: {
+        ...current.studentsByClass,
+        "class-alpha": [createStudent({ id: "student-in-flight", name: "In-flight edit" })],
+      },
+    };
+    releaseUpload?.();
+    await completeBackup;
+
+    expect(current.studentsByClass["class-alpha"]).toEqual([
+      expect.objectContaining({ id: "student-in-flight", name: "In-flight edit" }),
+    ]);
+    expect(current.preferences.lastBackupAt).toBe("2026-07-12T09:00:00.000Z");
   });
 });

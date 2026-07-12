@@ -28,7 +28,7 @@ export function ClassPanel({
           <h2 className={styles.cardTitle}>{t("classPanel")}</h2>
           <p className={styles.muted}>{t("manageClassHint")}</p>
         </div>
-        <button className={styles.button} onClick={onCreateClass} type="button">
+        <button className={styles.button} data-testid="create-class-button" onClick={onCreateClass} type="button">
           {t("createClass")}
         </button>
       </div>
@@ -42,6 +42,7 @@ export function ClassPanel({
                 styles.planItem,
                 selectedClassId === classroom.id && styles.planItemActive,
               )}
+              data-testid={`class-select-${classroom.id}`}
               onClick={() => onSelectClass(classroom.id)}
               type="button"
             >

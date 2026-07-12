@@ -1,4 +1,5 @@
 import { normalizeAppData } from "./app-data";
+import { StrictAppDataValidationError, validateStrictAppData } from "./strict-app-data";
 import { Language, LocalAppData } from "./types";
 
 export interface PortableBackup {
@@ -25,26 +26,31 @@ function isRecord(value: unknown): value is UnknownRecord {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function hasAppDataStructure(value: unknown): value is UnknownRecord {
-  return (
-    isRecord(value) &&
-    typeof value.version === "number" &&
-    Array.isArray(value.classes) &&
-    isRecord(value.studentsByClass) &&
-    isRecord(value.seatPlansByClass) &&
-    isRecord(value.preferences)
-  );
+function hasExactKeys(value: UnknownRecord, expectedKeys: string[]) {
+  const keys = Object.keys(value);
+
+  return keys.length === expectedKeys.length && keys.every((key) => expectedKeys.includes(key));
 }
 
-function isLegacyAppData(value: unknown): value is UnknownRecord {
-  return isRecord(value) && typeof value.version === "number" && Array.isArray(value.classes);
+function toPortableAppData(raw: unknown, fallbackLanguage: Language) {
+  try {
+    const validated = validateStrictAppData(raw);
+
+    return normalizeAppData(validated.appData, fallbackLanguage);
+  } catch (error) {
+    if (error instanceof StrictAppDataValidationError) {
+      throw new PortableBackupParseError("malformed-backup");
+    }
+
+    throw error;
+  }
 }
 
 export function createPortableBackup(appData: LocalAppData, savedAt = new Date().toISOString()): PortableBackup {
   return {
     schemaVersion: 1,
     savedAt,
-    appData: normalizeAppData(appData, appData.preferences.language),
+    appData: toPortableAppData(appData, appData.preferences.language),
   };
 }
 
@@ -66,22 +72,22 @@ export function parsePortableBackup(raw: string, fallbackLanguage: Language): Po
       throw new PortableBackupParseError("unsupported-schema");
     }
 
-    if (typeof parsed.savedAt !== "string" || !parsed.savedAt || !hasAppDataStructure(parsed.appData)) {
+    if (
+      !hasExactKeys(parsed, ["schemaVersion", "savedAt", "appData"]) ||
+      typeof parsed.savedAt !== "string" ||
+      !parsed.savedAt.trim()
+    ) {
       throw new PortableBackupParseError("malformed-backup");
     }
 
     return {
       schemaVersion: 1,
       savedAt: parsed.savedAt,
-      appData: normalizeAppData(parsed.appData, fallbackLanguage),
+      appData: toPortableAppData(parsed.appData, fallbackLanguage),
     };
   }
 
-  if (!isLegacyAppData(parsed)) {
-    throw new PortableBackupParseError("malformed-backup");
-  }
-
-  const appData = normalizeAppData(parsed, fallbackLanguage);
+  const appData = toPortableAppData(parsed, fallbackLanguage);
 
   return {
     schemaVersion: 1,

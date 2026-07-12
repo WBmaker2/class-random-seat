@@ -27,6 +27,7 @@ export function UpdateHistory({ language }: UpdateHistoryProps) {
   const [open, setOpen] = useState(false);
   const dialogRef = useRef<HTMLDivElement | null>(null);
   const triggerRef = useRef<HTMLButtonElement | null>(null);
+  const modalStateRef = useRef<{ bodyOverflow: string; main: HTMLElement | null; mainInert: boolean } | null>(null);
   const korean = language === "ko";
   const title = korean ? "업데이트 내역" : "Update history";
   const closeLabel = korean ? "닫기" : "Close";
@@ -42,6 +43,16 @@ export function UpdateHistory({ language }: UpdateHistoryProps) {
     }
 
     const dialog = dialogRef.current;
+    const main = triggerRef.current?.closest("main") ?? null;
+    modalStateRef.current = {
+      bodyOverflow: document.body.style.overflow,
+      main,
+      mainInert: main?.inert ?? false,
+    };
+    document.body.style.overflow = "hidden";
+    if (main) {
+      main.inert = true;
+    }
     const focusTimer = window.setTimeout(() => getFocusableElements(dialog)[0]?.focus(), 0);
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -75,6 +86,15 @@ export function UpdateHistory({ language }: UpdateHistoryProps) {
     return () => {
       window.clearTimeout(focusTimer);
       document.removeEventListener("keydown", handleKeyDown);
+      const modalState = modalStateRef.current;
+
+      if (modalState) {
+        document.body.style.overflow = modalState.bodyOverflow;
+        if (modalState.main) {
+          modalState.main.inert = modalState.mainInert;
+        }
+        modalStateRef.current = null;
+      }
     };
   }, [open]);
 

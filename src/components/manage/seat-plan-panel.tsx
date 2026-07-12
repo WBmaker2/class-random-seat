@@ -139,7 +139,7 @@ export function SeatPlanPanel({
           </div>
 
           <div className={styles.inlineActions}>
-            <button className={styles.button} disabled={students.length === 0} onClick={onCreateSeatPlan} type="button">
+            <button className={styles.button} data-testid="create-seat-plan-button" disabled={students.length === 0} onClick={onCreateSeatPlan} type="button">
               {t("createSeatPlan")}
             </button>
             <button
@@ -185,6 +185,7 @@ export function SeatPlanPanel({
                       styles.planItem,
                       selectedSeatPlanId === seatPlan.id && styles.planItemActive,
                     )}
+                    data-testid={`seat-plan-select-${seatPlan.id}`}
                     onClick={() => onSelectSeatPlan(seatPlan.id)}
                     type="button"
                   >

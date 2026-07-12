@@ -12,6 +12,19 @@ export function buildRestoredAppData(backup: CloudBackupEnvelope): LocalAppData 
   };
 }
 
+export function withCloudBackupTimestamp(
+  current: LocalAppData,
+  lastBackupAt: string,
+): LocalAppData {
+  return {
+    ...current,
+    preferences: {
+      ...current.preferences,
+      lastBackupAt,
+    },
+  };
+}
+
 export function removeStudentFromClass(
   current: LocalAppData,
   classId: string,

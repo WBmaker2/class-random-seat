@@ -335,4 +335,68 @@ describe("usePersistedAppData", () => {
     });
     expect(latestSnapshot?.persistenceError).toBeNull();
   });
+
+  it("returns retry results so the UI can keep an accessible warning on failure", async () => {
+    vi.useFakeTimers();
+    const persistedAppData = createPersistedAppData("ko");
+    testState.loadLocalAppDataMock.mockReturnValue(persistedAppData);
+    testState.saveLocalAppDataMock.mockReturnValue({ ok: false, code: "storage-unavailable" });
+
+    function Harness() {
+      const persisted = usePersistedAppData();
+      latestSnapshot = { ...persisted, language: testState.currentLanguage, setLanguage: setMockLanguage };
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    let result: PersistenceResult | null | undefined;
+    await act(async () => {
+      result = latestSnapshot?.flushPersistence();
+    });
+
+    expect(result).toEqual({ ok: false, code: "storage-unavailable" });
+    expect(latestSnapshot?.persistenceError).toBe("storage-unavailable");
+  });
+
+  it("does not apply a critical update when immediate persistence fails, then applies it after retry succeeds", async () => {
+    const persistedAppData = createPersistedAppData("ko");
+    const nextData = {
+      ...persistedAppData,
+      classes: [...persistedAppData.classes, createClassroom({ id: "class-critical", name: "Critical" })],
+      studentsByClass: { ...persistedAppData.studentsByClass, "class-critical": [] },
+      seatPlansByClass: { ...persistedAppData.seatPlansByClass, "class-critical": [] },
+    };
+    testState.loadLocalAppDataMock.mockReturnValue(persistedAppData);
+    testState.saveLocalAppDataMock.mockReturnValue({ ok: false, code: "quota-exceeded" });
+
+    function Harness() {
+      const persisted = usePersistedAppData();
+      latestSnapshot = { ...persisted, language: testState.currentLanguage, setLanguage: setMockLanguage };
+      return null;
+    }
+
+    await act(async () => {
+      root.render(createElement(Harness));
+    });
+    let failedResult: PersistenceResult | undefined;
+    await act(async () => {
+      failedResult = latestSnapshot?.commitPersistedUpdate(() => nextData);
+    });
+
+    expect(failedResult).toEqual({ ok: false, code: "quota-exceeded" });
+    expect(latestSnapshot?.appData).toEqual(persistedAppData);
+    expect(latestSnapshot?.persistenceError).toBe("quota-exceeded");
+
+    testState.saveLocalAppDataMock.mockReturnValue({ ok: true, bytes: 10 });
+    let successfulResult: PersistenceResult | undefined;
+    await act(async () => {
+      successfulResult = latestSnapshot?.commitPersistedUpdate(() => nextData);
+    });
+
+    expect(successfulResult).toEqual({ ok: true, bytes: 10 });
+    expect(latestSnapshot?.appData).toEqual(nextData);
+    expect(latestSnapshot?.persistenceError).toBeNull();
+  });
 });

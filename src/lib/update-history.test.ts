@@ -1,0 +1,26 @@
+import { describe, expect, it } from "vitest";
+
+import { UPDATE_HISTORY } from "./update-history";
+
+describe("UPDATE_HISTORY", () => {
+  it("records the verified task delivery dates and the current Task 6 version", () => {
+    expect(UPDATE_HISTORY.developedAt).toBe("2026-03-17");
+    expect(UPDATE_HISTORY.latestImprovedAt).toBe("2026-07-12");
+    expect(UPDATE_HISTORY.entries.map((entry) => [entry.date, entry.version])).toEqual([
+      ["2026-03-17", "v1.0.0"],
+      ["2026-07-11", "v1.0.8"],
+      ["2026-07-11", "v1.0.8"],
+      ["2026-07-11", "v1.0.8"],
+      ["2026-07-12", "v1.0.8"],
+      ["2026-07-12", "v1.0.8"],
+      ["2026-07-12", "v1.0.8"],
+    ]);
+  });
+
+  it("keeps entries in chronological order with the latest entry matching latestImprovedAt", () => {
+    const dates = UPDATE_HISTORY.entries.map((entry) => entry.date);
+
+    expect([...dates].sort()).toEqual(dates);
+    expect(dates.at(-1)).toBe(UPDATE_HISTORY.latestImprovedAt);
+  });
+});

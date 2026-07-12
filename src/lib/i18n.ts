@@ -163,6 +163,14 @@ const dictionaries: Record<Language, Record<string, string>> = {
     duplicateNameWarning: "동일한 이름이 있어도 별도 학생으로 등록됩니다",
     searchStudents: "학생 이름 검색",
     noSearchResults: "검색 결과가 없습니다.",
+    persistenceQuotaWarning:
+      "브라우저 저장 공간이 부족해 최근 변경 사항이 저장되지 않을 수 있습니다. 저장 공간을 확보한 뒤 다시 시도하거나 JSON 백업을 사용해 주세요.",
+    persistenceUnavailableWarning:
+      "브라우저 저장소를 사용할 수 없어 최근 변경 사항이 저장되지 않을 수 있습니다. 다시 시도하거나 JSON 백업을 사용해 주세요.",
+    persistenceRetry: "저장 다시 시도",
+    persistenceRetrySuccess: "브라우저 저장을 다시 확인했습니다.",
+    openBackup: "백업으로 이동",
+    persistenceCriticalBlocked: "현재 데이터를 저장하지 못해 이 작업을 적용하지 않았습니다. 저장을 다시 시도한 뒤 진행해 주세요.",
   },
   en: {
     appTitle: "Classroom Seat Shuffle Hub",
@@ -328,6 +336,15 @@ const dictionaries: Record<Language, Record<string, string>> = {
     duplicateNameWarning: "Duplicate names are added as separate students",
     searchStudents: "Search student names",
     noSearchResults: "No matching students.",
+    persistenceQuotaWarning:
+      "Browser storage is full, so recent changes may not be saved. Free space and retry, or use a JSON backup.",
+    persistenceUnavailableWarning:
+      "Browser storage is unavailable, so recent changes may not be saved. Retry or use a JSON backup.",
+    persistenceRetry: "Retry saving",
+    persistenceRetrySuccess: "Browser storage was checked again.",
+    openBackup: "Open backup",
+    persistenceCriticalBlocked:
+      "This action was not applied because current data could not be saved. Retry saving before trying again.",
   },
 };
 

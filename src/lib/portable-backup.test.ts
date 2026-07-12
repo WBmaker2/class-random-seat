@@ -55,6 +55,20 @@ describe("portable backups", () => {
     }
   });
 
+  it("rejects an envelope with unexpected top-level data", () => {
+    expect(() =>
+      parsePortableBackup(
+        JSON.stringify({
+          schemaVersion: 1,
+          savedAt: "2026-07-12T12:00:00.000Z",
+          appData: createEmptyAppData("ko"),
+          untrustedExtra: true,
+        }),
+        "ko",
+      ),
+    ).toThrow(PortableBackupParseError);
+  });
+
   it.each(["version", "classes", "studentsByClass", "seatPlansByClass", "preferences"])(
     "requires envelope app data to include %s",
     (missingField) => {
@@ -91,22 +105,17 @@ describe("portable backups", () => {
     expect(backup.appData.preferences.timerMinutes).toBe(5);
   });
 
-  it("normalizes partial legacy raw data without applying envelope validation", () => {
-    const backup = parsePortableBackup(
-      JSON.stringify({
-        version: 1,
-        classes: [],
-        preferences: { language: "en" },
-      }),
-      "ko",
-    );
-
-    expect(backup.appData).toMatchObject({
-      version: 2,
-      studentsByClass: {},
-      seatPlansByClass: {},
-      preferences: { language: "en", timerMinutes: 5 },
-    });
+  it("rejects partial legacy raw data instead of treating corruption as empty records", () => {
+    expect(() =>
+      parsePortableBackup(
+        JSON.stringify({
+          version: 1,
+          classes: [],
+          preferences: { language: "en" },
+        }),
+        "ko",
+      ),
+    ).toThrow(PortableBackupParseError);
   });
 
   it("accepts a structurally valid version 1 envelope", () => {
@@ -129,5 +138,26 @@ describe("portable backups", () => {
       version: 2,
       preferences: { language: "en", timerMinutes: 5 },
     });
+  });
+
+  it("rejects nested corruption instead of silently dropping records during normalization", () => {
+    const malformed = {
+      version: 2,
+      classes: [
+        {
+          id: "class-alpha",
+          name: "Alpha",
+          memo: "",
+          layoutTemplate: { rows: 1, pairsPerRow: 1 },
+          createdAt: "2026-07-12T00:00:00.000Z",
+          updatedAt: "2026-07-12T00:00:00.000Z",
+        },
+      ],
+      studentsByClass: { "class-alpha": [{ id: "student-alpha", name: "Kim", gender: "unknown" }] },
+      seatPlansByClass: { "class-alpha": [] },
+      preferences: { language: "ko", timerMinutes: 5 },
+    };
+
+    expect(() => parsePortableBackup(JSON.stringify(malformed), "ko")).toThrow(PortableBackupParseError);
   });
 });

@@ -1,3 +1,4 @@
+import { readFile } from "node:fs/promises";
 import { expect, Page, test } from "@playwright/test";
 
 const LOCAL_APP_DATA_KEY = "class-random-seat-app-data";
@@ -521,6 +522,57 @@ async function seedManagementWorkspace(page: Page) {
   );
 }
 
+async function seedDeterministicManagementWorkspace(page: Page) {
+  await seedManagementWorkspace(page);
+  await page.addInitScript(() => {
+    Math.random = () => 0;
+  });
+}
+
+async function seedWorkspaceWithBlockedPersistence(page: Page) {
+  await seedManagementWorkspace(page);
+  await page.addInitScript((key) => {
+    const originalSetItem = Storage.prototype.setItem;
+    let blocked = true;
+
+    Object.defineProperty(window, "__releaseAppDataPersistence", {
+      configurable: true,
+      value: () => {
+        blocked = false;
+      },
+    });
+    Storage.prototype.setItem = function setItemWithFailure(storageKey, value) {
+      if (blocked && storageKey === key) {
+        throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+      }
+
+      return originalSetItem.call(this, storageKey, value);
+    };
+  }, LOCAL_APP_DATA_KEY);
+}
+
+async function readSeatNames(page: Page) {
+  return page.getByRole("grid", { name: "Seat board" }).evaluate((board) =>
+    Array.from(board.querySelectorAll<HTMLElement>("[data-seat-id]")).map((seat) => ({
+      seatId: seat.dataset.seatId,
+      name: seat.querySelector<HTMLElement>("[data-seat-name]")?.textContent?.trim(),
+    })),
+  );
+}
+
+async function prepareRandomizedPlanForUndo(page: Page, isMobile: boolean) {
+  await page.goto("/manage");
+  const nav = page.getByRole("navigation", { name: "관리 섹션" });
+
+  if (isMobile) {
+    await nav.getByRole("button", { name: "자리표" }).click();
+  }
+  await page.getByRole("button", { name: "랜덤 재배정" }).click();
+  await expect(page.getByRole("button", { name: "실행 취소" })).toBeVisible();
+
+  return nav;
+}
+
 test("update history opens from home and restores focus after Escape and close", async ({ page }) => {
   await page.goto("/");
 
@@ -539,6 +591,33 @@ test("update history opens from home and restores focus after Escape and close",
   await expect(trigger).toBeFocused();
 });
 
+test("update history makes classroom controls inert and restores body state on close", async ({ page }) => {
+  await page.goto("/");
+
+  const trigger = page.getByRole("button", { name: "업데이트 내역" });
+  await trigger.click();
+  const dialog = page.getByRole("dialog", { name: "업데이트 내역" });
+  const closeButton = dialog.getByRole("button", { name: "닫기" });
+
+  await expect(closeButton).toBeFocused();
+  await expect.poll(() =>
+    page.evaluate(() => ({
+      bodyOverflow: document.body.style.overflow,
+      mainInert: document.querySelector("main")?.inert,
+    })),
+  ).toEqual({ bodyOverflow: "hidden", mainInert: true });
+
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+  await expect.poll(() =>
+    page.evaluate(() => ({
+      bodyOverflow: document.body.style.overflow,
+      mainInert: document.querySelector("main")?.inert,
+    })),
+  ).toEqual({ bodyOverflow: "", mainInert: false });
+});
+
 test("update history is available on the management page", async ({ page }) => {
   await page.goto("/manage");
 
@@ -547,6 +626,14 @@ test("update history is available on the management page", async ({ page }) => {
   const dialog = page.getByRole("dialog", { name: "업데이트 내역" });
   await expect(dialog).toContainText("개발 시작");
   await expect(dialog).toContainText("최근 개선");
+  await expect(dialog).toContainText("2026-03-17");
+  await expect(dialog).toContainText("2026-07-12");
+  await expect(dialog).toContainText("관리 워크스페이스 재설계");
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(trigger).toBeFocused();
+
+  await trigger.click();
   await dialog.getByRole("button", { name: "닫기" }).click();
   await expect(trigger).toBeFocused();
 });
@@ -577,6 +664,7 @@ test("teacher actions confirm deletions, fall back after deleting a seat plan, a
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "삭제" }).click();
   await expect(page.getByRole("button", { name: /^First plan 성별 구분 없이 랜덤/ })).toHaveAttribute("aria-pressed", "true");
+  await expect(page.getByTestId("seat-plan-select-seatplan-first")).toBeFocused();
 
   await page.getByRole("button", { name: "랜덤 재배정" }).click();
   const undo = page.getByRole("button", { name: "실행 취소" });
@@ -590,16 +678,138 @@ test("teacher actions confirm deletions, fall back after deleting a seat plan, a
   await expect(classDialog).toContainText("Beta");
   await classDialog.getByRole("button", { name: "삭제" }).click();
   await expect(page.getByRole("button", { name: /Beta/ })).toHaveCount(0);
+  await expect(page.getByTestId("class-select-class-alpha")).toBeFocused();
+});
+
+test("random reassignment restores exact seats, then student deletion removes unsafe undo and persisted PII", async ({ page }, testInfo) => {
+  await seedDeterministicManagementWorkspace(page);
+  await page.goto("/manage");
+  const nav = page.getByRole("navigation", { name: "관리 섹션" });
+  await nav.getByRole("button", { name: "자리표" }).click();
+
+  const beforeRandom = await readSeatNames(page);
+  expect(beforeRandom).toEqual([
+    { seatId: "r1-p1-left", name: "Kim" },
+    { seatId: "r1-p1-right", name: "Lee" },
+  ]);
+
+  await page.getByRole("button", { name: "랜덤 재배정" }).click();
+  const afterRandom = await readSeatNames(page);
+  expect(afterRandom).toEqual([
+    { seatId: "r1-p1-left", name: "Lee" },
+    { seatId: "r1-p1-right", name: "Kim" },
+  ]);
+
+  await page.getByRole("button", { name: "실행 취소" }).click();
+  await expect.poll(() => readSeatNames(page)).toEqual(beforeRandom);
+
+  await page.getByRole("button", { name: "랜덤 재배정" }).click();
+  await expect.poll(() => readSeatNames(page)).toEqual(afterRandom);
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "학생" }).click();
+  }
+  await page.getByRole("button", { name: /^삭제$/ }).first().click();
+  const deleteDialog = page.getByRole("dialog", { name: "삭제" });
+  await deleteDialog.getByRole("button", { name: "삭제" }).click();
+
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "자리표" }).click();
+  }
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+  await expect.poll(async () =>
+    page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "{}"), LOCAL_APP_DATA_KEY),
+  ).toMatchObject({
+    studentsByClass: { "class-alpha": [expect.objectContaining({ id: "student-lee" })] },
+  });
+  const savedData = await page.evaluate((key) => JSON.parse(window.localStorage.getItem(key) ?? "{}"), LOCAL_APP_DATA_KEY);
+  const savedSeats = savedData.seatPlansByClass["class-alpha"].flatMap((plan: { seats: unknown[] }) => plan.seats) as Array<{
+    studentId: string | null;
+    studentName: string | null;
+    gender: string | null;
+  }>;
+  expect(savedSeats).not.toContainEqual(expect.objectContaining({ studentId: "student-kim" }));
+  expect(savedSeats).not.toContainEqual(expect.objectContaining({ studentName: "Kim" }));
+  expect(savedSeats).not.toContainEqual(expect.objectContaining({ gender: "male" }));
+});
+
+test("all management mutations invalidate rerandomization undo", async ({ page }, testInfo) => {
+  await seedDeterministicManagementWorkspace(page);
+  const isMobile = testInfo.project.name === "mobile-chromium";
+
+  await prepareRandomizedPlanForUndo(page, isMobile);
+  await page.getByTestId("seat-plan-select-seatplan-first").click();
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+
+  await prepareRandomizedPlanForUndo(page, isMobile);
+  const seatButtons = page.getByRole("grid", { name: "Seat board" }).getByRole("button");
+  await seatButtons.nth(0).click();
+  await seatButtons.nth(1).click();
+  await page.getByRole("button", { name: "선택한 2자리 바꾸기" }).click();
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+
+  await prepareRandomizedPlanForUndo(page, isMobile);
+  await page.getByPlaceholder(seatPlanPlaceholderPattern).fill("New plan");
+  await page.getByRole("button", { name: "자리표 만들기" }).click();
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+
+  await prepareRandomizedPlanForUndo(page, isMobile);
+  await page.getByRole("button", { name: "자리표 삭제: Second plan" }).click();
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+  await page.getByRole("dialog", { name: "자리표 삭제" }).getByRole("button", { name: "취소" }).click();
+
+  const classNav = await prepareRandomizedPlanForUndo(page, isMobile);
+  await classNav.getByRole("button", { name: "학급" }).click();
+  await page.getByTestId("class-select-class-beta").click();
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+
+  await prepareRandomizedPlanForUndo(page, isMobile);
+  await page.getByRole("navigation", { name: "관리 섹션" }).getByRole("button", { name: "학급" }).click();
+  await page.getByRole("button", { name: "학급 삭제: Beta" }).click();
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+  await page.getByRole("dialog", { name: "학급 삭제" }).getByRole("button", { name: "취소" }).click();
+
+  const studentNav = await prepareRandomizedPlanForUndo(page, isMobile);
+  await studentNav.getByRole("button", { name: "학생" }).click();
+  await page.locator("#student-name-manage").fill("Choi");
+  await page.getByRole("button", { name: "학생 등록" }).click();
+  if (isMobile) {
+    await studentNav.getByRole("button", { name: "자리표" }).click();
+  }
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+
+  const importNav = await prepareRandomizedPlanForUndo(page, isMobile);
+  await importNav.getByRole("button", { name: "학생" }).click();
+  await page.locator("#student-import-manage").fill("Song,여");
+  await page.getByRole("button", { name: "유효한 학생 가져오기" }).click();
+  if (isMobile) {
+    await importNav.getByRole("button", { name: "자리표" }).click();
+  }
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+
 });
 
 test("backup workspace exports JSON and previews import before applying with recovery", async ({ page }, testInfo) => {
   await seedManagementWorkspace(page);
   await page.goto("/manage");
-  await page.getByRole("navigation", { name: "관리 섹션" }).getByRole("button", { name: "백업" }).click();
+  const nav = page.getByRole("navigation", { name: "관리 섹션" });
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "자리표" }).click();
+  }
+  await page.getByRole("button", { name: "랜덤 재배정" }).click();
+  await expect(page.getByRole("button", { name: "실행 취소" })).toBeVisible();
+  await nav.getByRole("button", { name: "백업" }).click();
 
   const download = page.waitForEvent("download");
   await page.getByRole("button", { name: "JSON 내보내기" }).click();
-  expect((await download).suggestedFilename()).toMatch(/class-random-seat-backup-\d{4}-\d{2}-\d{2}\.json/);
+  const exportedDownload = await download;
+  expect(exportedDownload.suggestedFilename()).toMatch(/class-random-seat-backup-\d{4}-\d{2}-\d{2}\.json/);
+  const exportedPath = await exportedDownload.path();
+  expect(exportedPath).not.toBeNull();
+  const exported = JSON.parse(await readFile(exportedPath as string, "utf8"));
+  expect(exported).toMatchObject({ schemaVersion: 1 });
+  expect(exported.appData.classes).toHaveLength(2);
+  expect(exported.appData.studentsByClass["class-alpha"]).toHaveLength(2);
+  expect(exported.appData.seatPlansByClass["class-alpha"]).toHaveLength(2);
 
   const imported = createManagementWorkspaceData();
   imported.classes = [
@@ -624,9 +834,67 @@ test("backup workspace exports JSON and previews import before applying with rec
   await preview.getByRole("button", { name: "가져오기 적용" }).click();
   await expect(page.getByRole("button", { name: "이전 로컬 데이터 복구" })).toBeVisible();
   if (testInfo.project.name === "mobile-chromium") {
-    await page.getByRole("navigation", { name: "관리 섹션" }).getByRole("button", { name: "학급" }).click();
+    await nav.getByRole("button", { name: "자리표" }).click();
+  }
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "학급" }).click();
   }
   await expect(
     page.getByTestId("manage-section-classes").getByRole("button", { name: /^Imported class/ }),
   ).toBeVisible();
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "백업" }).click();
+  }
+  await page.getByRole("button", { name: "이전 로컬 데이터 복구" }).click();
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "자리표" }).click();
+  }
+  await expect(page.getByRole("button", { name: "실행 취소" })).toHaveCount(0);
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "학급" }).click();
+  }
+  await expect(page.getByTestId("manage-section-classes").getByRole("button", { name: /^Alpha/ })).toBeVisible();
+  await expect(page.getByTestId("manage-section-classes").getByRole("button", { name: /^Imported class/ })).toHaveCount(0);
+});
+
+test("persistence warning retains failed critical deletes until retry succeeds", async ({ page }, testInfo) => {
+  await seedWorkspaceWithBlockedPersistence(page);
+  await page.goto("/manage");
+
+  const warning = page.getByTestId("persistence-warning");
+  await expect(warning).toBeVisible();
+  await expect(warning).toContainText("저장 공간");
+  await warning.getByRole("button", { name: "백업" }).click();
+  if (testInfo.project.name === "mobile-chromium") {
+    await expect(page.getByTestId("manage-section-backup")).toBeVisible();
+  }
+
+  if (testInfo.project.name === "mobile-chromium") {
+    await page.getByRole("navigation", { name: "관리 섹션" }).getByRole("button", { name: "학생" }).click();
+  }
+  const studentPanel = page.getByTestId("manage-section-students");
+  await studentPanel.getByRole("button", { name: deleteButtonPattern }).first().click();
+  const deleteDialog = page.getByRole("dialog", { name: "삭제" });
+  await deleteDialog.getByRole("button", { name: "삭제" }).click();
+
+  await expect(deleteDialog).toBeVisible();
+  await expect(studentPanel.getByText("Kim", { exact: true })).toBeVisible();
+  await expect(page.getByText("현재 데이터를 저장하지 못해 이 작업을 적용하지 않았습니다.")).toBeVisible();
+  await deleteDialog.getByRole("button", { name: "취소" }).click();
+  await expect(deleteDialog).toHaveCount(0);
+  await warning.getByRole("button", { name: "다시 시도" }).click();
+  await expect(warning).toBeVisible();
+
+  await page.evaluate(() => {
+    (window as Window & { __releaseAppDataPersistence: () => void }).__releaseAppDataPersistence();
+  });
+  await warning.getByRole("button", { name: "다시 시도" }).click();
+  await expect(warning).toHaveCount(0);
+  await expect(page.getByRole("status")).toContainText("저장");
+
+  await studentPanel.getByRole("button", { name: deleteButtonPattern }).first().click();
+  await deleteDialog.getByRole("button", { name: "삭제" }).click();
+  await expect(deleteDialog).toHaveCount(0);
+  await expect(studentPanel.getByText("Kim", { exact: true })).toHaveCount(0);
 });
