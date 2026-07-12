@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 import { expect, Page, test } from "@playwright/test";
 
 const LOCAL_APP_DATA_KEY = "class-random-seat-app-data";
+const LOCAL_RECOVERY_DATA_KEY = "class-random-seat-app-data-recovery";
 const SEEDED_CLASS_ID = "mobile-geometry-class";
 const SEEDED_SEAT_PLAN_ID = "mobile-geometry-seat-plan";
 
@@ -551,6 +552,62 @@ async function seedWorkspaceWithBlockedPersistence(page: Page) {
   }, LOCAL_APP_DATA_KEY);
 }
 
+function createRecoveryWorkspaceData() {
+  const recovery = createManagementWorkspaceData();
+
+  recovery.classes = recovery.classes.map((classroom) =>
+    classroom.id === "class-alpha" ? { ...classroom, name: "Recovery target" } : classroom,
+  );
+
+  return recovery;
+}
+
+async function seedWorkspaceWithRecoveryAndBlockedPrimaryPersistence(page: Page) {
+  await seedManagementWorkspace(page);
+  const recovery = JSON.stringify(createRecoveryWorkspaceData(), null, 2);
+  await page.addInitScript(
+    ({ key, value }) => window.localStorage.setItem(key, value),
+    { key: LOCAL_RECOVERY_DATA_KEY, value: recovery },
+  );
+  await page.addInitScript((key) => {
+    const originalSetItem = Storage.prototype.setItem;
+    let blocked = true;
+
+    Object.defineProperty(window, "__releaseRecoveryPrimaryPersistence", {
+      configurable: true,
+      value: () => {
+        blocked = false;
+      },
+    });
+    Storage.prototype.setItem = function setItemWithRecoveryFailure(storageKey, value) {
+      if (blocked && storageKey === key) {
+        throw new DOMException("Storage quota exceeded", "QuotaExceededError");
+      }
+
+      return originalSetItem.call(this, storageKey, value);
+    };
+  }, LOCAL_APP_DATA_KEY);
+
+  return recovery;
+}
+
+async function seedZeroStudentLastPlanWorkspace(page: Page) {
+  const data = createManagementWorkspaceData();
+
+  data.studentsByClass["class-alpha"] = [];
+  data.seatPlansByClass["class-alpha"] = [data.seatPlansByClass["class-alpha"][0]];
+  data.classes = data.classes.map((classroom) =>
+    classroom.id === "class-alpha"
+      ? { ...classroom, lastViewedSeatPlanId: "seatplan-first" }
+      : classroom,
+  );
+
+  await page.addInitScript(
+    ({ key, value }) => window.localStorage.setItem(key, JSON.stringify(value)),
+    { key: LOCAL_APP_DATA_KEY, value: data },
+  );
+}
+
 async function readSeatNames(page: Page) {
   return page.getByRole("grid", { name: "Seat board" }).evaluate((board) =>
     Array.from(board.querySelectorAll<HTMLElement>("[data-seat-id]")).map((seat) => ({
@@ -856,6 +913,53 @@ test("backup workspace exports JSON and previews import before applying with rec
   }
   await expect(page.getByTestId("manage-section-classes").getByRole("button", { name: /^Alpha/ })).toBeVisible();
   await expect(page.getByTestId("manage-section-classes").getByRole("button", { name: /^Imported class/ })).toHaveCount(0);
+});
+
+test("previous-data recovery preserves its exact snapshot after failure and consumes it after success", async ({ page }, testInfo) => {
+  const recoveryRaw = await seedWorkspaceWithRecoveryAndBlockedPrimaryPersistence(page);
+  await page.goto("/manage");
+  const nav = page.getByRole("navigation", { name: "관리 섹션" });
+  await nav.getByRole("button", { name: "백업" }).click();
+
+  const recoveryButton = page.getByRole("button", { name: "이전 로컬 데이터 복구" });
+  await expect(recoveryButton).toBeVisible();
+  await expect.poll(() =>
+    page.evaluate((key) => window.localStorage.getItem(key), LOCAL_RECOVERY_DATA_KEY),
+  ).toBe(recoveryRaw);
+  await recoveryButton.click();
+
+  await expect(page.getByText("현재 데이터를 저장하지 못해 이 작업을 적용하지 않았습니다.")).toBeVisible();
+  await expect(recoveryButton).toBeVisible();
+  await expect(page.evaluate((key) => window.localStorage.getItem(key), LOCAL_RECOVERY_DATA_KEY)).resolves.toBe(recoveryRaw);
+
+  await page.evaluate(() => {
+    (window as Window & { __releaseRecoveryPrimaryPersistence: () => void }).__releaseRecoveryPrimaryPersistence();
+  });
+  await recoveryButton.click();
+  await expect(recoveryButton).toHaveCount(0);
+  await expect(page.evaluate((key) => window.localStorage.getItem(key), LOCAL_RECOVERY_DATA_KEY)).resolves.toBeNull();
+  await expect(page.getByText("현재 데이터를 저장하지 못해 이 작업을 적용하지 않았습니다.")).toHaveCount(0);
+
+  if (testInfo.project.name === "mobile-chromium") {
+    await nav.getByRole("button", { name: "학급" }).click();
+  }
+  await expect(page.getByTestId("manage-section-classes").getByRole("button", { name: /^Recovery target/ })).toBeVisible();
+});
+
+test("last zero-student seat-plan deletion focuses the title input fallback", async ({ page }) => {
+  await seedZeroStudentLastPlanWorkspace(page);
+  await page.goto("/manage");
+  const nav = page.getByRole("navigation", { name: "관리 섹션" });
+  await nav.getByRole("button", { name: "자리표" }).click();
+
+  const titleInput = page.getByTestId("seat-plan-title-input");
+  await expect(page.getByTestId("create-seat-plan-button")).toBeDisabled();
+  await page.getByRole("button", { name: "자리표 삭제: First plan" }).click();
+  await page.getByRole("dialog", { name: "자리표 삭제" }).getByRole("button", { name: "삭제" }).click();
+
+  await expect(titleInput).toBeFocused();
+  await expect(page.locator("body")).not.toBeFocused();
+  await expect(page.getByTestId("create-seat-plan-button")).toBeDisabled();
 });
 
 test("persistence warning retains failed critical deletes until retry succeeds", async ({ page }, testInfo) => {

@@ -6,6 +6,7 @@ export const LOCAL_RECOVERY_DATA_KEY = "class-random-seat-app-data-recovery";
 
 type LocalStorageReader = Pick<Storage, "getItem">;
 type LocalStorageWriter = Pick<Storage, "setItem">;
+type LocalStorageRemover = Pick<Storage, "removeItem">;
 
 function getLocalStorage(): Storage | null {
   if (typeof window === "undefined") {
@@ -76,6 +77,21 @@ export function saveRecoveryAppData(
   storage: LocalStorageWriter | null = getLocalStorage(),
 ): PersistenceResult {
   return saveAppData(data, LOCAL_RECOVERY_DATA_KEY, storage);
+}
+
+export function clearRecoveryAppData(
+  storage: LocalStorageRemover | null = getLocalStorage(),
+): PersistenceResult {
+  if (!storage) {
+    return { ok: false, code: "storage-unavailable" };
+  }
+
+  try {
+    storage.removeItem(LOCAL_RECOVERY_DATA_KEY);
+    return { ok: true, bytes: 0 };
+  } catch (error) {
+    return { ok: false, code: getPersistenceErrorCode(error) };
+  }
 }
 
 function saveAppData(

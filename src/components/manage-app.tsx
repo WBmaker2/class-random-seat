@@ -26,6 +26,7 @@ import { downloadCloudBackup, uploadCloudBackup } from "@/lib/firebase/data";
 import { useI18n } from "@/lib/i18n";
 import { createLocalId } from "@/lib/local-app-data";
 import {
+  applyOneShotRecovery,
   buildRestoredAppData,
   createRecoverySnapshot,
   removeClassroom,
@@ -285,7 +286,7 @@ export function ManageApp() {
 
     return seatPlanId
       ? document.querySelector<HTMLElement>(`[data-testid="seat-plan-select-${seatPlanId}"]`)
-      : document.querySelector<HTMLElement>('[data-testid="create-seat-plan-button"]');
+      : document.querySelector<HTMLElement>('[data-testid="seat-plan-title-input"]');
   };
 
   const handleLanguageChange = (nextLanguage: Language) => {
@@ -888,33 +889,34 @@ export function ManageApp() {
   };
 
   const handleRecoverPrevious = () => {
+    clearMessages();
     const recovery = restoreRecoverySnapshot(language);
     if (!recovery) {
       setRecoveryAvailable(false);
       return;
     }
 
-    const snapshot = createRecoverySnapshot(appData);
-    if (!snapshot.ok) {
-      setErrorMessage(t("recoverySnapshotFailed"));
+    const result = applyOneShotRecovery(
+      recovery,
+      (restored) => commitPersistedUpdate(() => restored),
+      (restored) => {
+        applyDerivedSelection(restored);
+        if (restored.preferences.language !== language) {
+          setLanguage(restored.preferences.language);
+        }
+        setUndoSnapshot(null);
+        setSelectedSwapSeatIds([]);
+        setSelectionAnnouncement("");
+        setStatusMessage(t("recoveryRestored"));
+      },
+    );
+    if (!result.ok) {
+      setErrorMessage(t("persistenceCriticalBlocked"));
       return;
     }
 
-    const restored = buildRestoredAppData({ schemaVersion: 1, savedAt: new Date().toISOString(), appData: recovery });
-    const nextData = commitCriticalUpdate(() => restored);
-    if (!nextData) {
-      return;
-    }
-
-    applyDerivedSelection(nextData);
-    if (restored.preferences.language !== language) {
-      setLanguage(restored.preferences.language);
-    }
-    setUndoSnapshot(null);
-    setSelectedSwapSeatIds([]);
-    setSelectionAnnouncement("");
-    setRecoveryAvailable(true);
-    setStatusMessage(t("recoveryRestored"));
+    // A failed clear leaves the existing snapshot available rather than risking data loss.
+    setRecoveryAvailable(!result.recoveryConsumed);
   };
 
   const confirmPendingAction = () => {

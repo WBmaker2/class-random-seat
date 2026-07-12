@@ -5,6 +5,8 @@ import { CloudBackupEnvelope, ClassroomRecord, StudentRecord } from "@/lib/types
 
 import {
   buildRestoredAppData,
+  applyOneShotRecovery,
+  consumeRecoverySnapshot,
   createRecoverySnapshot,
   removeClassroom,
   removeSeatPlan,
@@ -254,6 +256,69 @@ describe("manage-app-actions", () => {
     vi.stubGlobal("window", { localStorage: { getItem: () => "{broken" } });
 
     expect(restoreRecoverySnapshot("en")).toBeNull();
+  });
+
+  it("preserves recovery bytes after a failed primary write and consumes them only after applying", () => {
+    const values = new Map<string, string>();
+    const storage = {
+      getItem(key: string) {
+        return values.get(key) ?? null;
+      },
+      setItem(key: string, value: string) {
+        values.set(key, value);
+      },
+      removeItem(key: string) {
+        values.delete(key);
+      },
+    };
+    vi.stubGlobal("window", { localStorage: storage });
+    const recovery = {
+      ...createEmptyAppData("ko"),
+      classes: [createClassroom({ name: "Recovery target" })],
+      studentsByClass: { "class-alpha": [] },
+      seatPlansByClass: { "class-alpha": [] },
+      preferences: { language: "ko" as const, recentClassId: "class-alpha", timerMinutes: 5 },
+    };
+    const rawRecovery = JSON.stringify(recovery, null, 2);
+    storage.setItem("class-random-seat-app-data-recovery", rawRecovery);
+    const events: string[] = [];
+
+    const failed = applyOneShotRecovery(
+      restoreRecoverySnapshot("ko") as typeof recovery,
+      () => {
+        events.push("persist");
+        return { ok: false, code: "quota-exceeded" };
+      },
+      () => events.push("apply"),
+      () => {
+        events.push("consume");
+        return consumeRecoverySnapshot();
+      },
+    );
+
+    expect(failed).toMatchObject({ ok: false });
+    expect(events).toEqual(["persist"]);
+    expect(storage.getItem("class-random-seat-app-data-recovery")).toBe(rawRecovery);
+
+    const succeeded = applyOneShotRecovery(
+      restoreRecoverySnapshot("ko") as typeof recovery,
+      () => {
+        events.push("persist");
+        return { ok: true, bytes: 10 };
+      },
+      (restored) => {
+        events.push("apply");
+        expect(restored.classes[0].name).toBe("Recovery target");
+      },
+      () => {
+        events.push("consume");
+        return consumeRecoverySnapshot();
+      },
+    );
+
+    expect(succeeded).toMatchObject({ ok: true, recoveryConsumed: true });
+    expect(events).toEqual(["persist", "persist", "apply", "consume"]);
+    expect(storage.getItem("class-random-seat-app-data-recovery")).toBeNull();
   });
 
   it("falls back to a safe focus target when the original trigger was removed", () => {

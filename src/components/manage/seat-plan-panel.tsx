@@ -111,6 +111,7 @@ export function SeatPlanPanel({
               </label>
               <input
                 className={styles.input}
+                data-testid="seat-plan-title-input"
                 id="seat-plan-title-manage"
                 onChange={(event) => setSeatPlanTitle(event.target.value)}
                 placeholder={t("seatPlanHint")}

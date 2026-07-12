@@ -1,5 +1,5 @@
 import { normalizeAppData } from "@/lib/app-data";
-import { loadRecoveryAppData, saveRecoveryAppData } from "@/lib/local-app-data";
+import { clearRecoveryAppData, loadRecoveryAppData, saveRecoveryAppData } from "@/lib/local-app-data";
 import { CloudBackupEnvelope, Language, LocalAppData, PersistenceResult } from "@/lib/types";
 
 export function buildRestoredAppData(backup: CloudBackupEnvelope): LocalAppData {
@@ -124,6 +124,41 @@ export function createRecoverySnapshot(data: LocalAppData): PersistenceResult {
 
 export function restoreRecoverySnapshot(language: Language): LocalAppData | null {
   return loadRecoveryAppData(language);
+}
+
+type OneShotRecoveryResult =
+  | { ok: false; persistence: PersistenceResult }
+  | { ok: true; appData: LocalAppData; recoveryConsumed: boolean };
+
+export function consumeRecoverySnapshot(): PersistenceResult {
+  return clearRecoveryAppData();
+}
+
+export function applyOneShotRecovery(
+  recovery: LocalAppData,
+  persistPrimary: (data: LocalAppData) => PersistenceResult,
+  applyToUi: (data: LocalAppData) => void,
+  consumeRecovery: () => PersistenceResult = consumeRecoverySnapshot,
+): OneShotRecoveryResult {
+  const restoredData = buildRestoredAppData({
+    schemaVersion: 1,
+    savedAt: new Date().toISOString(),
+    appData: recovery,
+  });
+  const persistence = persistPrimary(restoredData);
+
+  if (!persistence.ok) {
+    return { ok: false, persistence };
+  }
+
+  applyToUi(restoredData);
+  const consumeResult = consumeRecovery();
+
+  return {
+    ok: true,
+    appData: restoredData,
+    recoveryConsumed: consumeResult.ok,
+  };
 }
 
 export function resolveDialogFocusTarget(
