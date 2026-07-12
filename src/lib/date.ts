@@ -1,31 +1,18 @@
 import { Language } from "./types";
 
-const ISO_DATE_PREFIX = /^(\d{4})-(\d{2})-(\d{2})(?:T|$)/;
+const CANONICAL_UTC_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
 
 export function isRealDateString(value: unknown): value is string {
-  if (typeof value !== "string" || !value.trim()) {
+  if (typeof value !== "string" || !CANONICAL_UTC_TIMESTAMP.test(value)) {
     return false;
   }
 
-  const parsed = Date.parse(value);
-  if (Number.isNaN(parsed)) {
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
     return false;
   }
 
-  // Date.parse normalizes values such as February 30. Reject those calendar dates explicitly.
-  const calendarParts = value.match(ISO_DATE_PREFIX);
-  if (!calendarParts) {
-    return true;
-  }
-
-  const [, year, month, day] = calendarParts;
-  const calendarDate = new Date(Date.UTC(Number(year), Number(month) - 1, Number(day)));
-
-  return (
-    calendarDate.getUTCFullYear() === Number(year) &&
-    calendarDate.getUTCMonth() === Number(month) - 1 &&
-    calendarDate.getUTCDate() === Number(day)
-  );
+  return date.toISOString() === value;
 }
 
 export function formatDisplayDate(value: unknown, language: Language) {

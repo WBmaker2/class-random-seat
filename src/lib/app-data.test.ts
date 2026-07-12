@@ -486,11 +486,28 @@ describe("cloud backup data boundary", () => {
 
   it.each([
     ["invalid legacy updatedAt", { appData: createStrictAppData(), updatedAt: "2026-02-30T12:00:00.000Z" }],
+    ["noncanonical legacy updatedAt", { appData: createStrictAppData(), updatedAt: "0" }],
     ["ambiguous legacy metadata", { schemaVersion: 1, appData: createStrictAppData(), updatedAt: "2026-04-15T12:00:00.000Z" }],
   ])("rejects %s with the cloud validation error", async (_label, document) => {
     firebaseTestState.getDoc.mockResolvedValue({
       exists: () => true,
       data: () => document,
+    });
+
+    await expect(downloadCloudBackup("owner", "ko")).rejects.toMatchObject({
+      name: "CloudBackupValidationError",
+    });
+  });
+
+  it("rejects a serialized cloud backup with a noncanonical savedAt", async () => {
+    firebaseTestState.getDoc.mockResolvedValue({
+      exists: () => true,
+      data: () => ({
+        schemaVersion: 2,
+        savedAt: "March 3, 2026",
+        appDataVersion: 2,
+        payload: JSON.stringify(createStrictAppData()),
+      }),
     });
 
     await expect(downloadCloudBackup("owner", "ko")).rejects.toMatchObject({

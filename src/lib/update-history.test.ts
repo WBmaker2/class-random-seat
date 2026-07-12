@@ -26,8 +26,9 @@ describe("UPDATE_HISTORY", () => {
       date: "2026-07-12",
       version: "v1.1.0",
       ko: expect.stringContaining("레거시 백업"),
-      en: expect.stringContaining("legacy backup"),
+      en: expect.stringContaining("strict ISO"),
     });
+    expect(entry?.en).toContain("legacy backup");
   });
 
   it("keeps entries in chronological order with the latest entry matching latestImprovedAt", () => {

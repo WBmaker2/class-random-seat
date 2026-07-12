@@ -102,6 +102,9 @@ describe("validateStrictAppData", () => {
     ["an invalid nested student timestamp", (data: ReturnType<typeof createStrictAppData>) => {
       data.studentsByClass["class-alpha"][0].updatedAt = "not-a-date";
     }],
+    ["a noncanonical nested student timestamp", (data: ReturnType<typeof createStrictAppData>) => {
+      data.studentsByClass["class-alpha"][0].updatedAt = "March 3, 2026";
+    }],
     ["an invalid optional preference timestamp", (data: ReturnType<typeof createStrictAppData>) => {
       data.preferences.lastRestoreAt = "2026-13-01T00:00:00.000Z";
     }],

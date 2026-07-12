@@ -61,8 +61,8 @@ export const UPDATE_HISTORY = {
     {
       date: "2026-07-12",
       version: "v1.1.0",
-      ko: "통합 하드닝: 실제 레거시 백업 이전, 삭제·복구 개인정보 보호, StrictMode 인증 가드와 저장소·모달 안전장치를 보강했습니다.",
-      en: "Integration hardening: added real legacy backup migration, deletion/recovery privacy, and StrictMode-safe auth, storage, and modal safeguards.",
+      ko: "통합 하드닝: 실제 레거시 백업 이전, 삭제·복구 개인정보 보호, 엄격한 ISO 날짜 검증과 StrictMode 인증 가드, 저장소·모달 안전장치를 보강했습니다.",
+      en: "Integration hardening: added real legacy backup migration, deletion/recovery privacy, strict ISO date validation, and StrictMode-safe auth, storage, and modal safeguards.",
     },
   ] satisfies UpdateHistoryEntry[],
 } as const;

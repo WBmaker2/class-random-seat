@@ -69,7 +69,7 @@ describe("portable backups", () => {
     ).toThrow(PortableBackupParseError);
   });
 
-  it.each(["not-a-date", "2026-02-30T12:00:00.000Z"]) (
+  it.each(["not-a-date", "0", "2026-04-14", "2026-04-14T12:00:00Z", "2026-02-30T12:00:00.000Z"]) (
     "rejects a portable backup with invalid savedAt %s",
     (savedAt) => {
       expect(() =>
