@@ -29,6 +29,7 @@ describe("UPDATE_HISTORY", () => {
       en: expect.stringContaining("strict ISO"),
     });
     expect(entry?.en).toContain("legacy backup");
+    expect(entry?.en).toContain("worktree-safe verification");
   });
 
   it("keeps entries in chronological order with the latest entry matching latestImprovedAt", () => {
