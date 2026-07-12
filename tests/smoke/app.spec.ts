@@ -734,7 +734,20 @@ test("update history is available on the management page", async ({ page }) => {
   await expect(trigger).toBeFocused();
 });
 
-test("home persistence warning retries failed selection and timer saves before routing to JSON backup", async ({ page }) => {
+test("home persistence warning routes to the JSON backup workspace while saving remains blocked", async ({ page }) => {
+  await seedHomeWithBlockedPersistence(page);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "Beta" }).click();
+  const warning = page.getByTestId("persistence-warning");
+  await expect(warning).toBeVisible();
+
+  await warning.getByRole("link", { name: /백업/ }).click();
+  await expect(page).toHaveURL(/\/manage\?section=backup/);
+  await expect(page.getByTestId("manage-section-backup")).toBeVisible();
+});
+
+test("home persistence warning remains through failed retries and clears after selection and timer saves retry", async ({ page }) => {
   await seedHomeWithBlockedPersistence(page);
   await page.goto("/");
 
@@ -752,9 +765,6 @@ test("home persistence warning retries failed selection and timer saves before r
   await warning.getByRole("button", { name: "다시 시도" }).click();
   await expect(warning).toHaveCount(0);
   await expect(page.getByRole("status")).toContainText("저장");
-
-  await page.getByRole("link", { name: "백업" }).click();
-  await expect(page.getByTestId("manage-section-backup")).toBeVisible();
 });
 
 test("management dialogs keep typed class input focused and restore the modal environment", async ({ page }) => {
