@@ -52,5 +52,11 @@ export const UPDATE_HISTORY = {
       ko: "관리 워크스페이스 재설계: 안전한 데이터 작업, 백업, 학생 일괄 등록을 정리했습니다.",
       en: "Management workspace redesign: organized safe data actions, backups, and bulk student import.",
     },
+    {
+      date: "2026-07-12",
+      version: "v1.1.0",
+      ko: "1.1.0 공개: 데이터 복구, 수업 도구, 반응형 관리, 검증 절차를 정리했습니다.",
+      en: "1.1.0 release: finalized data recovery, classroom tools, responsive management, and verification.",
+    },
   ] satisfies UpdateHistoryEntry[],
 } as const;

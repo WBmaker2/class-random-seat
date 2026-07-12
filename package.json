@@ -1,6 +1,6 @@
 {
   "name": "class-random-seat",
-  "version": "1.0.8",
+  "version": "1.1.0",
   "private": true,
   "engines": {
     "node": "24.x"
@@ -13,10 +13,11 @@
     "test": "npm run test:unit",
     "test:unit": "vitest run",
     "test:unit:watch": "vitest",
-    "test:rules": "firebase emulators:exec --only firestore \"vitest run --config vitest.rules.config.ts\"",
+    "test:rules": "node scripts/run-firestore-rules.mjs",
     "test:smoke": "playwright test",
     "test:smoke:headed": "playwright test --headed",
-    "verify": "npm run lint && npm run test:unit && npm run build && npm run test:smoke"
+    "audit:production": "npm audit --omit=dev --audit-level=high",
+    "verify": "npm run lint && npm run test:unit && npm run test:rules && npm run build && PLAYWRIGHT_SKIP_BUILD=1 npm run test:smoke && npm run audit:production"
   },
   "dependencies": {
     "clsx": "^2.1.1",
