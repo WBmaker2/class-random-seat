@@ -1,4 +1,4 @@
-import { act, createElement } from "react";
+import { act, createElement, StrictMode } from "react";
 import { createRoot, Root } from "react-dom/client";
 import { JSDOM } from "jsdom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -8,6 +8,7 @@ const authState = vi.hoisted(() => ({
   getFirebaseAuth: vi.fn(),
   getRedirectResult: vi.fn(),
   onAuthStateChanged: vi.fn(),
+  listener: null as ((user: { uid: string } | null) => void) | null,
   unsubscribe: vi.fn(),
 }));
 
@@ -39,8 +40,12 @@ describe("useCloudAuth", () => {
     vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
     root = createRoot(container);
     authState.getFirebaseAuth.mockReset().mockReturnValue(authState.auth);
-    authState.getRedirectResult.mockReset();
-    authState.onAuthStateChanged.mockReset().mockImplementation(() => authState.unsubscribe);
+    authState.getRedirectResult.mockReset().mockResolvedValue(null);
+    authState.listener = null;
+    authState.onAuthStateChanged.mockReset().mockImplementation((_auth, listener) => {
+      authState.listener = listener;
+      return authState.unsubscribe;
+    });
     authState.unsubscribe.mockReset();
   });
 
@@ -86,5 +91,37 @@ describe("useCloudAuth", () => {
 
     expect(authState.unsubscribe).toHaveBeenCalledTimes(1);
     expect(connected).not.toHaveBeenCalled();
+  });
+
+  it("recreates cloud-operation ownership after the StrictMode effect rehearsal", async () => {
+    let latest: ReturnType<typeof useCloudAuth> | null = null;
+
+    function Harness() {
+      latest = useCloudAuth();
+      return null;
+    }
+
+    await act(async () => {
+      root?.render(createElement(StrictMode, null, createElement(Harness)));
+    });
+
+    expect(authState.onAuthStateChanged).toHaveBeenCalledTimes(2);
+    expect(authState.unsubscribe).toHaveBeenCalledTimes(1);
+
+    await act(async () => {
+      authState.listener?.({ uid: "teacher-strict" });
+    });
+    const operation = latest?.beginCloudOperation("teacher-strict");
+
+    expect(operation).toBeDefined();
+    expect(latest?.isCurrentCloudOperation(operation as NonNullable<typeof operation>)).toBe(true);
+
+    await act(async () => {
+      root?.unmount();
+    });
+    root = null;
+
+    expect(authState.unsubscribe).toHaveBeenCalledTimes(2);
+    expect(latest?.isCurrentCloudOperation(operation as NonNullable<typeof operation>)).toBe(false);
   });
 });

@@ -24,7 +24,8 @@ export function useCloudAuth({ onConnected, onError }: UseCloudAuthOptions = {})
     }
 
     let active = true;
-    const operationGuard = operationGuardRef.current;
+    const operationGuard = createCloudOperationGuard();
+    operationGuardRef.current = operationGuard;
     const nextAuth = getFirebaseAuth();
     if (!nextAuth) {
       void Promise.resolve().then(() => {
