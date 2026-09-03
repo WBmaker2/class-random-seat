@@ -8,7 +8,7 @@ export type UpdateHistoryEntry = {
 // Contract: append a short, dated entry and update latestImprovedAt for every future app change.
 export const UPDATE_HISTORY = {
   developedAt: "2026-03-17",
-  latestImprovedAt: "2026-07-12",
+  latestImprovedAt: "2026-09-03",
   entries: [
     {
       date: "2026-03-17",
@@ -63,6 +63,18 @@ export const UPDATE_HISTORY = {
       version: "v1.1.0",
       ko: "통합 하드닝: 실제 레거시 백업 이전, 삭제·복구 개인정보 보호, 엄격한 ISO 날짜 검증, StrictMode 인증 가드와 worktree 안전 검증을 보강했습니다.",
       en: "Integration hardening: added real legacy backup migration, deletion/recovery privacy, strict ISO date validation, StrictMode-safe auth, and worktree-safe verification.",
+    },
+    {
+      date: "2026-09-03",
+      version: "v1.1.0",
+      ko: "랜덤 뽑기 개선: 사이클이 바뀌어도 직전과 같은 학생 순서가 연속하지 않도록 보강했습니다.",
+      en: "Random picker: prevented the exact student order from repeating across consecutive draws and cycles.",
+    },
+    {
+      date: "2026-09-03",
+      version: "v1.1.0",
+      ko: "자리 교체 개선: 학생 이름 카드와 빈자리 카드를 선택해 서로 자리를 바꿀 수 있도록 수정했습니다.",
+      en: "Seat swapping: made empty seat cards selectable so named and empty seats can be swapped.",
     },
   ] satisfies UpdateHistoryEntry[],
 } as const;

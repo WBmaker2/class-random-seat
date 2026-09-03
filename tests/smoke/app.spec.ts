@@ -169,6 +169,31 @@ test("home page renders its primary sections", async ({ page }) => {
   assertNoClientErrors();
 });
 
+test("random picker changes the ordered result at a cycle boundary", async ({ page }) => {
+  await seedDeterministicRandomPickerWorkspace(page);
+  await page.goto("/");
+
+  await page.getByRole("button", { name: "2", exact: true }).click();
+  const drawButton = page.getByTestId("draw-students-button");
+  const results = page.getByTestId("picker-results");
+
+  await drawButton.click();
+  await expect(results).toBeVisible();
+  const firstOrder = await results.locator("[data-student-id]").evaluateAll((items) =>
+    items.map((item) => item.getAttribute("data-student-id")),
+  );
+
+  await drawButton.click();
+  await expect(results).toBeVisible();
+  const secondOrder = await results.locator("[data-student-id]").evaluateAll((items) =>
+    items.map((item) => item.getAttribute("data-student-id")),
+  );
+
+  expect(secondOrder).toHaveLength(2);
+  expect(secondOrder).not.toEqual(firstOrder);
+  await expect(drawButton).toBeEnabled();
+});
+
 test("manage page renders its primary sections", async ({ page }, testInfo) => {
   const assertNoClientErrors = captureClientErrors(page);
 
@@ -346,7 +371,7 @@ test("mobile seat board keeps deterministic row widths, ellipsis, and touch scro
   await expect.poll(async () => board.evaluate((element) => element.scrollLeft)).toBeGreaterThan(20);
 });
 
-test("seat grid keyboard order skips empty cells and keeps focus visible with reduced motion", async (
+test("seat grid keyboard order includes empty seats and keeps focus visible with reduced motion", async (
   { page },
   testInfo,
 ) => {
@@ -368,11 +393,14 @@ test("seat grid keyboard order skips empty cells and keeps focus visible with re
   const nextSeat = page.locator('[data-seat-button-id="r1-p2-left"]');
   const focusedSeat = page.locator('[data-seat-button-id="r1-p3-left"]');
   const emptyCell = board.locator('[data-seat-id="r1-p1-right"]');
+  const emptySeat = page.locator('[data-seat-button-id="r1-p1-right"]');
 
   await expect(board.getByRole("row")).toHaveCount(4);
   await expect(board.getByRole("gridcell")).toHaveCount(24);
-  await expect(emptyCell).toHaveAttribute("aria-label", /empty/i);
-  await expect(emptyCell.getByRole("button")).toHaveCount(0);
+  await expect(emptyCell).not.toHaveAttribute("aria-label");
+  await expect(emptySeat).toHaveCount(1);
+  await expect(emptySeat).toHaveAttribute("aria-pressed", "false");
+  await expect(emptySeat).toHaveAccessibleName(/empty/i);
   await expect(firstSeat).toHaveAttribute("aria-pressed", "false");
   await expect(firstSeat).toHaveAccessibleName(new RegExp(longStudentName));
   await expect(firstSeat.locator("xpath=..")).not.toHaveAttribute("aria-label");
@@ -383,6 +411,8 @@ test("seat grid keyboard order skips empty cells and keeps focus visible with re
   await expect(deletePlanButton).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(firstSeat).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(emptySeat).toBeFocused();
   await page.keyboard.press("Tab");
   await expect(nextSeat).toBeFocused();
   await page.keyboard.press("Tab");
@@ -422,6 +452,44 @@ test("seat grid keyboard order skips empty cells and keeps focus visible with re
   expect(await board.evaluate((element) => element.scrollLeft)).toBeGreaterThan(0);
   expect(seatBox.x).toBeGreaterThanOrEqual(boardBox.x);
   expect(seatBox.x + seatBox.width).toBeLessThanOrEqual(boardBox.x + boardBox.width);
+});
+
+test("seat plan can swap a named seat with an empty seat", async ({ page }, testInfo) => {
+  const assertNoClientErrors = captureClientErrors(page);
+
+  await seedMobileGeometryClassroom(page);
+  await page.goto("/manage");
+
+  if (testInfo.project.name === "mobile-chromium") {
+    await page
+      .getByRole("navigation", { name: "Management sections" })
+      .getByRole("button", { name: "Seat plans" })
+      .click();
+  }
+
+  const board = page.getByRole("grid", { name: "Seat board" });
+  const namedSeat = board.locator('[data-seat-button-id="r1-p1-left"]');
+  const emptySeat = board.locator('[data-seat-button-id="r1-p1-right"]');
+  const swapButton = page.getByRole("button", { name: "Swap the selected 2 seats" });
+
+  await expect(namedSeat).toHaveAccessibleName(new RegExp(longStudentName));
+  await expect(emptySeat).toHaveAccessibleName(/Empty seat/i);
+
+  await namedSeat.click();
+  await expect(swapButton).toBeDisabled();
+  await emptySeat.click();
+  await expect(swapButton).toBeEnabled();
+
+  await swapButton.click();
+  await expect(namedSeat).toHaveAccessibleName(/Empty seat/i);
+  await expect(emptySeat).toHaveAccessibleName(new RegExp(longStudentName));
+  expect(await readSeatNames(page)).toEqual(
+    expect.arrayContaining([
+      { seatId: "r1-p1-left", name: "Empty seat" },
+      { seatId: "r1-p1-right", name: longStudentName },
+    ]),
+  );
+  assertNoClientErrors();
 });
 
 function createManagementWorkspaceData() {
@@ -536,6 +604,13 @@ async function seedDeterministicManagementWorkspace(page: Page) {
   await seedManagementWorkspace(page);
   await page.addInitScript(() => {
     Math.random = () => 0;
+  });
+}
+
+async function seedDeterministicRandomPickerWorkspace(page: Page) {
+  await seedManagementWorkspace(page);
+  await page.addInitScript(() => {
+    Math.random = () => 0.999999;
   });
 }
 

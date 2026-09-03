@@ -103,7 +103,7 @@ export function SeatGrid({
                       <div className={styles.pair} data-seat-pair={`${row}-${pair}`} key={`${row}-${pair}`}>
                         {pairSeats.map((position) => {
                           const assigned = seats?.find((seat) => seat.seatId === position.seatId);
-                          const isClickable = Boolean(assigned?.studentId && onSeatClick);
+                          const isClickable = Boolean(onSeatClick);
                           const isSelected =
                             isClickable && (selectedSeatIds?.includes(position.seatId) ?? false);
 

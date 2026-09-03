@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 
-import { buildSeatPositions, generateSeatAssignments, getSeatCapacity } from "./layout";
+import {
+  buildSeatPositions,
+  drawRandomStudents,
+  generateSeatAssignments,
+  getSeatCapacity,
+} from "./layout";
 import { LayoutTemplate, StudentRecord } from "./types";
 
 function createLayout(overrides: Partial<LayoutTemplate> = {}): LayoutTemplate {
@@ -129,5 +134,30 @@ describe("layout", () => {
     expect(assignments).toHaveLength(getSeatCapacity(layout));
     expect(assignedSeatIds).toHaveLength(getSeatCapacity(layout));
     expect(new Set(assignedSeatIds).size).toBe(getSeatCapacity(layout));
+  });
+
+  it("avoids repeating the same ordered draw when a new cycle starts", () => {
+    const students = [createStudent(1, "male"), createStudent(2, "female")];
+
+    const drawn = drawRandomStudents(students, "all", 2, ["student-1", "student-2"]);
+
+    expect(drawn.map((student) => student.id)).not.toEqual(["student-1", "student-2"]);
+    expect(new Set(drawn.map((student) => student.id))).toEqual(
+      new Set(["student-1", "student-2"]),
+    );
+  });
+
+  it("does not immediately repeat a single student when another candidate exists", () => {
+    const students = [createStudent(1, "male"), createStudent(2, "female")];
+
+    const drawn = drawRandomStudents(students, "all", 1, ["student-1"]);
+
+    expect(drawn.map((student) => student.id)).toEqual(["student-2"]);
+  });
+
+  it("allows the only possible result when one candidate remains", () => {
+    const student = createStudent(1, "male");
+
+    expect(drawRandomStudents([student], "all", 1, [student.id])).toEqual([student]);
   });
 });

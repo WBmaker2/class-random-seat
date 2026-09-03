@@ -18,6 +18,33 @@ function shuffleArray<T>(items: T[]) {
   return next;
 }
 
+function hasSameOrder(students: StudentRecord[], previousDrawIds: readonly string[]) {
+  return (
+    students.length === previousDrawIds.length &&
+    students.every((student, index) => student.id === previousDrawIds[index])
+  );
+}
+
+function avoidImmediateOrderRepeat(
+  drawn: StudentRecord[],
+  shuffledCandidates: StudentRecord[],
+  previousDrawIds: readonly string[],
+) {
+  if (!hasSameOrder(drawn, previousDrawIds)) {
+    return drawn;
+  }
+
+  if (drawn.length > 1) {
+    const next = [...drawn];
+    [next[0], next[1]] = [next[1], next[0]];
+    return next;
+  }
+
+  const alternative = shuffledCandidates.find((student) => student.id !== previousDrawIds[0]);
+
+  return alternative ? [alternative] : drawn;
+}
+
 export function getSeatCapacity(layout: LayoutTemplate) {
   return layout.rows * layout.pairsPerRow * 2;
 }
@@ -145,11 +172,15 @@ export function drawRandomStudents(
   students: StudentRecord[],
   genderFilter: Gender | "all",
   count: 1 | 2 | 3 | 4 | 5,
+  previousDrawIds: readonly string[] = [],
 ) {
   const candidates =
     genderFilter === "all"
       ? students
       : students.filter((student) => student.gender === genderFilter);
 
-  return shuffleArray(candidates).slice(0, count);
+  const shuffledCandidates = shuffleArray(candidates);
+  const drawn = shuffledCandidates.slice(0, count);
+
+  return avoidImmediateOrderRepeat(drawn, shuffledCandidates, previousDrawIds);
 }

@@ -16,6 +16,7 @@ type RandomPickerSectionProps = {
   celebrationOpen: boolean;
   count: PickerDrawCount;
   gender: PickerGenderFilter;
+  isDrawing: boolean;
   onDraw: () => void;
   onGenderChange: (gender: PickerGenderFilter) => void;
   onCountChange: (count: PickerDrawCount) => void;
@@ -33,6 +34,7 @@ export function RandomPickerSection({
   celebrationOpen,
   count,
   gender,
+  isDrawing,
   onDraw,
   onGenderChange,
   onCountChange,
@@ -91,8 +93,15 @@ export function RandomPickerSection({
             </div>
           </div>
 
-          <button className={styles.button} disabled={students.length === 0} onClick={onDraw} type="button">
-            {t("drawNow")}
+          <button
+            aria-busy={isDrawing}
+            className={clsx(styles.button, styles.giPulse)}
+            data-testid="draw-students-button"
+            disabled={students.length === 0 || isDrawing}
+            onClick={onDraw}
+            type="button"
+          >
+            {isDrawing ? t("drawing") : t("drawNow")}
           </button>
 
           {candidates.length > 0 ? (
@@ -105,13 +114,19 @@ export function RandomPickerSection({
           {result.length === 0 ? (
             <div className={styles.emptyState}>{t("noPickerResult")}</div>
           ) : (
-            <div className={styles.pickerResults} key={animationKey} role="status">
+            <div
+              className={styles.pickerResults}
+              data-testid="picker-results"
+              key={animationKey}
+              role="status"
+            >
               {result.map((student) => (
                 <div
                   className={clsx(
                     styles.pickerResultItem,
                     result.length === 1 && styles.pickerResultItemPrimary,
                   )}
+                  data-student-id={student.id}
                   key={student.id}
                 >
                   <div className={styles.pickerResultBody}>

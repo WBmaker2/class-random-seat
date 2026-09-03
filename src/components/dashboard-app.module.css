@@ -192,6 +192,27 @@
   font-weight: 700;
 }
 
+.button:disabled {
+  cursor: wait;
+  opacity: 0.72;
+  transform: none;
+}
+
+.giPulse:not(:disabled) {
+  animation: giPulse 2.4s ease-in-out infinite;
+}
+
+@keyframes giPulse {
+  0%,
+  100% {
+    box-shadow: 0 16px 28px rgba(18, 129, 196, 0.26), 0 0 0 0 rgba(18, 129, 196, 0);
+  }
+
+  50% {
+    box-shadow: 0 16px 28px rgba(18, 129, 196, 0.26), 0 0 0 8px rgba(18, 129, 196, 0.12);
+  }
+}
+
 .button:hover,
 .ghostButton:hover,
 .chipButton:hover,

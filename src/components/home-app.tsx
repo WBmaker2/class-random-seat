@@ -56,11 +56,16 @@ export function HomeApp() {
   const [pickerRemainingIdsByScope, setPickerRemainingIdsByScope] = useState<
     Record<string, string[]>
   >({});
+  const [pickerLastDrawIdsByScope, setPickerLastDrawIdsByScope] = useState<
+    Record<string, string[]>
+  >({});
   const [pickerCycleCompletedByScope, setPickerCycleCompletedByScope] = useState<
     Record<string, boolean>
   >({});
   const [pickerCelebrationOpen, setPickerCelebrationOpen] = useState(false);
   const [pickerAnimationKey, setPickerAnimationKey] = useState(0);
+  const [pickerIsDrawing, setPickerIsDrawing] = useState(false);
+  const pickerDrawingRef = useRef(false);
   const [statusMessage, setStatusMessage] = useState("");
   const [errorMessage, setErrorMessage] = useState("");
 
@@ -126,6 +131,7 @@ export function HomeApp() {
       : language === "ko"
         ? "선택한 조건의 학생을 모두 뽑았습니다. 지금부터 새로운 학생 랜덤 뽑기를 시작합니다."
         : "All matching students have been drawn. A new random picker cycle will start now.";
+  const pickerPreviousDrawIds = pickerLastDrawIdsByScope[pickerScopeKey] ?? [];
 
   const ensureAudioReady = async () => {
     if (!audioContextRef.current) {
@@ -311,53 +317,70 @@ export function HomeApp() {
   };
 
   const handleDrawStudents = async () => {
+    if (pickerDrawingRef.current) {
+      return;
+    }
+
+    pickerDrawingRef.current = true;
+    setPickerIsDrawing(true);
     clearMessages();
 
-    if (pickerCandidates.length === 0) {
-      setPickerResult([]);
-      setErrorMessage(t("noMatchingStudents"));
-      return;
-    }
+    try {
+      if (pickerCandidates.length === 0) {
+        setPickerResult([]);
+        setErrorMessage(t("noMatchingStudents"));
+        return;
+      }
 
-    const activePoolIds =
-      pickerRemainingIds.length > 0 ? pickerRemainingIds : pickerCandidates.map((student) => student.id);
-    const activePool = activePoolIds
-      .map((id) => pickerCandidateMap.get(id))
-      .filter((student): student is StudentRecord => Boolean(student));
-    const drawCount = Math.min(activePool.length, pickerCount) as PickerDrawCount;
-    const drawn = drawRandomStudents(activePool, "all", drawCount);
-    const drawnIds = new Set(drawn.map((student) => student.id));
-    const nextRemainingIds = activePoolIds.filter((id) => !drawnIds.has(id));
+      const activePoolIds =
+        pickerRemainingIds.length > 0
+          ? pickerRemainingIds
+          : pickerCandidates.map((student) => student.id);
+      const activePool = activePoolIds
+        .map((id) => pickerCandidateMap.get(id))
+        .filter((student): student is StudentRecord => Boolean(student));
+      const drawCount = Math.min(activePool.length, pickerCount) as PickerDrawCount;
+      const drawn = drawRandomStudents(activePool, "all", drawCount, pickerPreviousDrawIds);
+      const drawnIds = new Set(drawn.map((student) => student.id));
+      const nextRemainingIds = activePoolIds.filter((id) => !drawnIds.has(id));
 
-    if (drawn.length === 0) {
-      setPickerResult([]);
-      setErrorMessage(t("noMatchingStudents"));
-      return;
-    }
+      if (drawn.length === 0) {
+        setPickerResult([]);
+        setErrorMessage(t("noMatchingStudents"));
+        return;
+      }
 
-    setPickerResult(drawn);
-    setPickerRemainingIdsByScope((current) => ({
-      ...current,
-      [pickerScopeKey]: nextRemainingIds,
-    }));
-    setPickerCycleCompletedByScope((current) => ({
-      ...current,
-      [pickerScopeKey]: nextRemainingIds.length === 0,
-    }));
-    setPickerAnimationKey((current) => current + 1);
-    setPickerCelebrationOpen(true);
-    await playPickerCelebrationSound();
+      setPickerResult(drawn);
+      setPickerLastDrawIdsByScope((current) => ({
+        ...current,
+        [pickerScopeKey]: drawn.map((student) => student.id),
+      }));
+      setPickerRemainingIdsByScope((current) => ({
+        ...current,
+        [pickerScopeKey]: nextRemainingIds,
+      }));
+      setPickerCycleCompletedByScope((current) => ({
+        ...current,
+        [pickerScopeKey]: nextRemainingIds.length === 0,
+      }));
+      setPickerAnimationKey((current) => current + 1);
+      setPickerCelebrationOpen(true);
+      await playPickerCelebrationSound();
 
-    if (pickerCelebrationTimeoutRef.current) {
-      window.clearTimeout(pickerCelebrationTimeoutRef.current);
-    }
+      if (pickerCelebrationTimeoutRef.current) {
+        window.clearTimeout(pickerCelebrationTimeoutRef.current);
+      }
 
-    pickerCelebrationTimeoutRef.current = window.setTimeout(() => {
-      setPickerCelebrationOpen(false);
-    }, 2200);
+      pickerCelebrationTimeoutRef.current = window.setTimeout(() => {
+        setPickerCelebrationOpen(false);
+      }, 2200);
 
-    if (nextRemainingIds.length === 0) {
-      setStatusMessage(pickerCycleCompleteMessage);
+      if (nextRemainingIds.length === 0) {
+        setStatusMessage(pickerCycleCompleteMessage);
+      }
+    } finally {
+      pickerDrawingRef.current = false;
+      setPickerIsDrawing(false);
     }
   };
 
@@ -446,6 +469,7 @@ export function HomeApp() {
             celebrationOpen={pickerCelebrationOpen}
             count={pickerCount}
             gender={pickerGender}
+            isDrawing={pickerIsDrawing}
             onCountChange={setPickerCount}
             onDraw={() => {
               void handleDrawStudents();
