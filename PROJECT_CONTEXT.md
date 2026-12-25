@@ -4,7 +4,7 @@
 
 `class-random-seat` is a local-first classroom web app for saved seat plans, random student selection, and a classroom timer. The current release is **v1.1.0** (`package.json` is the version source; `src/lib/version.ts` displays it). Development began on `2026-03-17`; the latest improvement date is `2026-07-12`.
 
-Primary working path: `/Users/kimhongnyeon/Dev/codex/class-random-seat`
+Primary working path: `~/Dev/codex/class-random-seat`
 Repository: `https://github.com/WBmaker2/class-random-seat.git`
 Production: `https://class-random-seat.vercel.app`
 
